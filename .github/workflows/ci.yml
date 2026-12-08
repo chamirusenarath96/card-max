@@ -14,7 +14,7 @@ jobs:
   # ── Job 0: Security audit (runs in parallel with ci) ─────────────────────────
   security:
     name: Security Audit
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
 
     permissions:
@@ -52,7 +52,7 @@ jobs:
   # ── Job 1: Lint, type-check, unit tests, build ────────────────────────────────
   ci:
     name: Lint, Type Check & Test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
       - uses: actions/checkout@v4
@@ -79,7 +79,7 @@ jobs:
   # ── Job 2: Playwright E2E (runs after Job 1 passes) ───────────────────────────
   e2e:
     name: E2E Tests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: ci
     environment: Production
 
@@ -140,7 +140,7 @@ jobs:
   # ── Job 3: Run DB migrations (push to master only, after CI + E2E pass) ─────────
   migrate:
     name: Run DB Migrations
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [ci, e2e]
     if: github.event_name == 'push'
     environment: Production
@@ -177,7 +177,7 @@ jobs:
   # ── Job 4: Deploy to Vercel (push to master only, after CI + E2E + migrate pass) ─
   deploy:
     name: Deploy to Production
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [ci, e2e, migrate]
     if: github.event_name == 'push'
 
