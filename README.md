@@ -85,7 +85,7 @@ graph TD
             NPB["NavigationProgressBar\nfixed top bar · loading indicator"]
             FD["FilterDrawer\ncollapsible sections · multi-select · Apply Filters"]
             LTB["LoadTimeBadge · ⚡ Xms"]
-            HS["HeroSearch · typewriter placeholder"]
+            HS["HeroSearch · static placeholder"]
             AB["AnnouncementBanner\ndismissible, admin-managed"]
         end
     end
@@ -1029,7 +1029,7 @@ Tests live next to their source files (`*.test.ts`, `*.test.tsx`). They use `jsd
 | `src/components/layout/PaginationControls.test.tsx` | Prev/next hrefs, disabled states, hides when ≤1 page |
 | `src/components/layout/ScrollControls.test.tsx` | Back-to-top visibility threshold, IntersectionObserver fallback |
 | `src/components/layout/ThemeToggle.test.tsx` | Dark/light toggle, system preference, icon swap |
-| `src/components/search/HeroSearch.test.tsx` | Typewriter placeholder, search submit, reduced-motion stops animation |
+| `src/components/search/HeroSearch.test.tsx` | Static placeholder (spec 089), search submit, live suggestions |
 | `src/components/search/SearchDrawer.test.tsx` | Drawer open, query input, category jump chips, clear |
 | **Hooks** | |
 | `src/hooks/useFilterPresets.test.ts` | Save/load/delete presets in localStorage, deduplication, max 10 limit |
@@ -1068,7 +1068,7 @@ E2E tests are in `e2e/`. They launch a real Chromium browser (+ Mobile Chrome) a
 | File | What it covers |
 |------|---------------|
 | `e2e/offers.spec.ts` | Page load, bank filter sets URL param, category filter, combined filters, empty state, offer card renders |
-| `e2e/search.spec.ts` | Hero search bar — typing updates URL, search triggers filter, clear button, reduced-motion typewriter |
+| `e2e/search.spec.ts` | Hero search bar — typing updates URL, search triggers filter, clear button, static placeholder (spec 089) |
 | `e2e/search-ux.spec.ts` | Search drawer open/close, jump-to-category chips, query input in drawer, keyboard navigation |
 | `e2e/filter-presets.spec.ts` | Save filter preset, load preset from chip, delete preset, max 10 presets |
 | `e2e/dark-mode.spec.ts` | Theme toggle switches dark/light, persists across page reload, respects system preference |

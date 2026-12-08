@@ -5,8 +5,8 @@
 ## Status
 - [x] Spec drafted
 - [ ] Spec reviewed
-- [ ] Implementation started
-- [ ] Tests written
+- [x] Implementation started
+- [x] Tests written
 - [ ] Done
 
 ## Purpose

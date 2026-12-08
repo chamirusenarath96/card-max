@@ -64,12 +64,9 @@ describe("HeroSearch", () => {
       isLoading: false,
       isActive: false,
     });
-    // Stub matchMedia for typewriter (no reduced motion by default)
-    vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false })));
   });
 
   afterEach(() => {
-    vi.unstubAllGlobals();
     vi.useRealTimers();
   });
 
@@ -130,61 +127,26 @@ describe("HeroSearch", () => {
     expect(screen.queryByTestId("search-dropdown")).not.toBeInTheDocument();
   });
 
-  // --- AC3: Typewriter placeholder ---
+  // --- Spec 089: static placeholder (typewriter removed) ---
 
-  it("typewriter cycles through phrases using fake timers", () => {
+  it("hero input has the static placeholder on first render", () => {
+    render(<HeroSearch />);
+    expect(screen.getByTestId("hero-search-input")).toHaveAttribute(
+      "placeholder",
+      "Search offers, merchants, or banks…",
+    );
+  });
+
+  it("placeholder unchanged and value empty after 10 s of timers", () => {
     vi.useFakeTimers();
     render(<HeroSearch />);
     const input = screen.getByTestId("hero-search-input");
+    const initial = input.getAttribute("placeholder");
 
-    // Advance past the initial tick (30ms) — first character types
-    act(() => { vi.advanceTimersByTime(30); });
-    const firstPlaceholder = input.getAttribute("placeholder") ?? "";
-    // After first tick, placeholder should have started or have fallback
-    expect(typeof firstPlaceholder).toBe("string");
+    act(() => { vi.advanceTimersByTime(10000); });
 
-    // Advance enough to type a full phrase (longest phrase ~25 chars × 30ms = 750ms)
-    act(() => { vi.advanceTimersByTime(750); });
-    const afterTyping = input.getAttribute("placeholder") ?? "";
-    expect(afterTyping.length).toBeGreaterThan(0);
-
-    // Advance past the pause (1800ms) and start backspacing
-    act(() => { vi.advanceTimersByTime(1800); });
-
-    // Advance through backspacing (25 chars × 15ms = 375ms)
-    act(() => { vi.advanceTimersByTime(375); });
-    const afterBackspace = input.getAttribute("placeholder") ?? "";
-    // After full backspace the phrase should be short or empty (switching)
-    expect(afterBackspace.length).toBeLessThan(afterTyping.length);
-  });
-
-  it("typewriter pauses at full phrase then backspaces", () => {
-    vi.useFakeTimers();
-    render(<HeroSearch />);
-    const input = screen.getByTestId("hero-search-input");
-
-    // Type first phrase completely: "dining offers at Keells…" = 24 chars × 30ms = 720ms
-    act(() => { vi.advanceTimersByTime(750); });
-    const fullPhrase = input.getAttribute("placeholder") ?? "";
-
-    // Pause period: 1800ms — placeholder should still be full phrase
-    act(() => { vi.advanceTimersByTime(900); }); // halfway through pause
-    expect(input.getAttribute("placeholder")).toBe(fullPhrase);
-
-    // After full pause, backspacing begins
-    act(() => { vi.advanceTimersByTime(900 + 15); });
-    const afterOneBackspace = input.getAttribute("placeholder") ?? "";
-    expect(afterOneBackspace.length).toBeLessThanOrEqual(fullPhrase.length);
-  });
-
-  it("typewriter uses static phrase when prefers-reduced-motion is set", () => {
-    vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true })));
-    render(<HeroSearch />);
-    // With reduced motion, placeholder is set immediately to the first phrase
-    const input = screen.getByTestId("hero-search-input");
-    const placeholder = input.getAttribute("placeholder") ?? "";
-    // Either the static phrase or the fallback
-    expect(typeof placeholder).toBe("string");
+    expect(input.getAttribute("placeholder")).toBe(initial);
+    expect(input).toHaveValue("");
   });
 
   // --- Dropdown / live results ---

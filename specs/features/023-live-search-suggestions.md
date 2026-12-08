@@ -34,7 +34,7 @@ type so that I can find the exact deal I'm looking for without scrolling the ful
 ### Out of Scope
 - Saving recent searches to localStorage (future)
 - Keyboard navigation through results (↑/↓ arrows) — future
-- Animated placeholder typewriter (covered by spec 017)
+- Search placeholder wording (spec 017 added a typewriter animation; spec 089 replaced it with a static placeholder shared with this drawer)
 
 ## Data Contract
 References: `specs/data/offer.schema.ts` — `OfferSchema` fields shown in results:

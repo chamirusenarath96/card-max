@@ -76,6 +76,10 @@ Trigger re-renders by pushing updated `searchParams` via `useRouter` / `useSearc
 (client component) — Next.js App Router will re-fetch only the suspended subtree.
 
 ### Typewriter placeholder
+> **Superseded by spec 089** (`089-remove-search-typewriter-placeholder.md`): the
+> animation was removed because it read as a real typed value. The hero input now
+> shows a static `Search offers, merchants, or banks…` placeholder. Kept below for history.
+
 Implement a `useTypewriter(phrases: string[])` hook inside `HeroSearch.tsx` that:
 1. Types the current phrase character by character (30 ms/char)
 2. Pauses 1.8 s at full phrase
@@ -107,7 +111,7 @@ only render when `query.length >= 2` and the API has returned at least one resul
 ## Acceptance Criteria
 - [ ] AC1: Hero search input shows no hardcoded default suggestions on focus
 - [ ] AC2: Suggestions dropdown shows only live API results for queries ≥ 2 characters
-- [ ] AC3: Hero search placeholder animates through at least 3 example phrases using
+- [ ] AC3 (superseded by spec 089 — placeholder is now static): Hero search placeholder animates through at least 3 example phrases using
          a typewriter loop with pause and backspace
 - [ ] AC4: Applying a filter or changing a search term does not re-render or flash
          the header or hero section — only the offer grid section updates
