@@ -194,7 +194,7 @@ git commit -m "test: update visual regression baselines"
 
 ## Edge Cases
 - Font rendering differences between CI (Linux) and local (macOS/Windows) cause false positives — baselines must be generated on Linux (CI) using `npx playwright test --update-snapshots` inside a Docker container or on a GitHub Actions runner
-- Animated elements (typewriter placeholder, hover states) — use `page.evaluate(() => document.getAnimations().forEach(a => a.cancel()))` before taking the screenshot, or clip to a static region
+- Animated elements (hover states; the hero placeholder is static since spec 089) — use `page.evaluate(() => document.getAnimations().forEach(a => a.cancel()))` before taking the screenshot, or clip to a static region
 - Dynamic data in offer cards (merchant names, discount labels from mock) — mock data must be deterministic; use a fixed `MOCK_OFFERS` array in the spec
 - Snapshot file naming: Playwright appends `-chromium-linux.png` on Linux CI — the committed files must match this suffix exactly
 - `filter-toggle` or other testid renamed during refactor — structural sanity tests will catch this immediately and surface the missing `data-testid` as a CI failure

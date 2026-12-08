@@ -1,6 +1,7 @@
 import { render, screen, fireEvent } from "@/test-utils";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { SearchDrawer } from "./SearchDrawer";
+import { SEARCH_PLACEHOLDER } from "./searchPlaceholder";
 import type { SuggestionItem } from "./useSearchSuggestions";
 import type { UseCategoriesResult } from "@/hooks/useCategories";
 
@@ -103,6 +104,16 @@ describe("SearchDrawer", () => {
     render(<SearchDrawer />);
     fireEvent.click(screen.getByTestId("search-drawer-trigger"));
     expect(screen.getByTestId("search-drawer-input")).toBeInTheDocument();
+  });
+
+  it("drawer input has the shared placeholder (spec 089)", () => {
+    render(<SearchDrawer />);
+    fireEvent.click(screen.getByTestId("search-drawer-trigger"));
+    expect(screen.getByTestId("search-drawer-input")).toHaveAttribute(
+      "placeholder",
+      SEARCH_PLACEHOLDER,
+    );
+    expect(SEARCH_PLACEHOLDER).toBe("Search offers, merchants, or banks…");
   });
 
   it("opening the drawer reveals popular search chips", () => {

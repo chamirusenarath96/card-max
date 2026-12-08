@@ -14,6 +14,7 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet";
 import { useSearchSuggestions } from "./useSearchSuggestions";
+import { SEARCH_PLACEHOLDER } from "./searchPlaceholder";
 import { useCategories } from "@/hooks/useCategories";
 
 const QUICK_SEARCHES = [
@@ -145,7 +146,7 @@ export function SearchDrawer({ initialQuery = "" }: Props) {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && handleSearch()}
-              placeholder="Search offers..."
+              placeholder={SEARCH_PLACEHOLDER}
               className="h-12 rounded-full pl-11 pr-12 text-sm"
               aria-label="Search"
             />

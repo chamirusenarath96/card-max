@@ -15,6 +15,14 @@ test.describe("Search — Hero bar", () => {
     await expect(page.getByTestId("hero-search-input")).toBeVisible();
   });
 
+  test("hero placeholder is static and does not animate (spec 089)", async ({ page }) => {
+    const input = page.getByTestId("hero-search-input");
+    await expect(input).toHaveAttribute("placeholder", "Search offers, merchants, or banks…");
+    await page.waitForTimeout(3000);
+    await expect(input).toHaveAttribute("placeholder", "Search offers, merchants, or banks…");
+    await expect(input).toHaveValue("");
+  });
+
   test("typing and pressing Enter sets ?q= param", async ({ page }) => {
     await page.getByTestId("hero-search-input").fill("pizza");
     await page.getByTestId("hero-search-input").press("Enter");

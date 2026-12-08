@@ -6,64 +6,7 @@ import { Search, X, Loader2 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { useSearchSuggestions } from "./useSearchSuggestions";
 import { useNavigationProgress } from "@/components/layout/NavigationProgressContext";
-
-const TYPEWRITER_PHRASES = [
-  "dining offers at Keells…",
-  "cashback on fuel…",
-  "HNB credit card deals…",
-  "hotels with 20% off…",
-  "BOGO at Odel…",
-];
-
-function useTypewriter(phrases: string[]): string {
-  const [displayed, setDisplayed] = useState("");
-
-  useEffect(() => {
-    if (typeof window === "undefined" || phrases.length === 0) return;
-
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (reducedMotion) {
-      setDisplayed(phrases[0] ?? "");
-      return;
-    }
-
-    let phraseIndex = 0;
-    let charIndex = 0;
-    let isDeleting = false;
-    let tid: ReturnType<typeof setTimeout>;
-
-    function tick() {
-      const phrase = phrases[phraseIndex];
-      if (!phrase) return;
-
-      if (!isDeleting) {
-        charIndex++;
-        setDisplayed(phrase.slice(0, charIndex));
-        if (charIndex >= phrase.length) {
-          isDeleting = true;
-          tid = setTimeout(tick, 1800);
-        } else {
-          tid = setTimeout(tick, 30);
-        }
-      } else {
-        charIndex--;
-        setDisplayed(phrase.slice(0, charIndex));
-        if (charIndex === 0) {
-          isDeleting = false;
-          phraseIndex = (phraseIndex + 1) % phrases.length;
-          tid = setTimeout(tick, 30);
-        } else {
-          tid = setTimeout(tick, 15);
-        }
-      }
-    }
-
-    tid = setTimeout(tick, 30);
-    return () => clearTimeout(tid);
-  }, [phrases]);
-
-  return displayed;
-}
+import { SEARCH_PLACEHOLDER } from "./searchPlaceholder";
 
 interface Props {
   initialQuery?: string;
@@ -80,8 +23,6 @@ export function HeroSearch({ initialQuery = "" }: Props) {
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const { results, total, isLoading, isActive } = useSearchSuggestions(query);
-
-  const typewriterText = useTypewriter(TYPEWRITER_PHRASES);
 
   // Sync local input whenever the URL q param changes (e.g. SearchDrawer navigated)
   useEffect(() => {
@@ -179,7 +120,7 @@ export function HeroSearch({ initialQuery = "" }: Props) {
               }
             }}
             onFocus={() => isActive && setDropdownOpen(true)}
-            placeholder={typewriterText || "Search offers, merchants, or banks…"}
+            placeholder={SEARCH_PLACEHOLDER}
             className="h-14 rounded-full border-border bg-background pl-12 pr-12 text-base shadow-md focus-visible:ring-primary/50"
             aria-label="Search offers"
             aria-autocomplete="list"

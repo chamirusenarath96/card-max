@@ -55,9 +55,8 @@ async function cancelAnimations(page: import("@playwright/test").Page) {
 
 test.describe("Visual regression", () => {
   test.beforeEach(async ({ page }) => {
-    // Disable reduced-motion to stop the JS typewriter in HeroSearch.
-    // useTypewriter() checks window.matchMedia("prefers-reduced-motion: reduce")
-    // and returns a static value when true, preventing the setTimeout loop.
+    // Emulate reduced motion so motion-safe CSS transitions settle immediately
+    // and screenshots are deterministic.
     await page.emulateMedia({ reducedMotion: "reduce" });
     // Mock /api/categories so the FilterDrawer always shows fully-loaded
     // category chips (no skeleton pills) and the same chips regardless of
@@ -102,8 +101,7 @@ test.describe("Visual regression", () => {
   });
 
   test("hero search bar matches baseline", async ({ page }) => {
-    // reducedMotion is set in beforeEach — the typewriter shows its first phrase
-    // immediately and stops, making the placeholder text stable for screenshots.
+    // The hero placeholder is static (spec 089), so no extra waiting is needed.
     await page.route("**/api/offers**", (route) =>
       route.fulfill({
         status: 200,
