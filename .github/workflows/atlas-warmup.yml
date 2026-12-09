@@ -12,7 +12,7 @@ concurrency:
 jobs:
   warmup:
     name: Ping health endpoint
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # pinned so every workflow shares one OS — spec 092
     timeout-minutes: 5
     continue-on-error: true # transient failures are expected and harmless
 

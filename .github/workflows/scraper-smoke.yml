@@ -8,7 +8,7 @@ on:
 jobs:
   smoke:
     name: Run scraper smoke tests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # pinned for Playwright OS support — spec 092
     timeout-minutes: 15
 
     steps:

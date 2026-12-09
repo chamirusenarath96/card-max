@@ -6,9 +6,9 @@
 
 ## Status
 - [x] Spec drafted
-- [ ] Spec reviewed
-- [ ] Implementation started
-- [ ] Tests written
+- [x] Spec reviewed
+- [x] Implementation started
+- [x] Tests written
 - [ ] Done
 
 ## Purpose
@@ -59,15 +59,15 @@ None — no change to `specs/api/openapi.yaml`.
 None directly. Once the crawler runs again, the site shows offers refreshed by the daily scrape.
 
 ## Acceptance Criteria
-- [ ] AC1: Every job in `.github/workflows/*.yml` that runs `npx playwright install` uses
+- [x] AC1: Every job in `.github/workflows/*.yml` that runs `npx playwright install` uses
   `runs-on: ubuntu-24.04` (not `ubuntu-latest`).
-- [ ] AC2: A Vitest test reads all workflow YAML files and fails if any job with a
+- [x] AC2: A Vitest test reads all workflow YAML files and fails if any job with a
   `playwright install` step has `runs-on: ubuntu-latest`; it passes on the fixed workflows.
 - [ ] AC3: The `Install Playwright Chromium` step of `crawler.yml` succeeds on a manual
   `workflow_dispatch` run, and the `Run crawler` step executes and writes `crawler-summary.json`.
 - [ ] AC4: The CI pipeline (`ci` → `e2e` → `migrate` → `deploy`) passes on the fix PR, proving the
   Playwright install in `ci.yml` also works on the pinned image.
-- [ ] AC5: `README.md` / `CLAUDE.md` note that workflows pin the Ubuntu image because of Playwright
+- [x] AC5: `README.md` / `CLAUDE.md` note that workflows pin the Ubuntu image because of Playwright
   OS support, and that bumping the pin requires checking Playwright's supported-OS list.
 
 ## Test Cases
@@ -104,3 +104,13 @@ there is no mock-based approximation that proves the runner image works.
 - The CI workflow has not run since 2026-10-29, so its Playwright jobs are very likely broken the same
   way; the first PR to touch master will show it.
 - `actions/checkout@v4` produces a `url.parse()` deprecation warning in the logs; it is unrelated and harmless.
+
+## Implementation Notes
+- `ci.yml` was already pinned to `ubuntu-24.04` on master; this change pins `crawler.yml`,
+  `scraper-smoke.yml` and `brightdata-verify.yml` (Playwright jobs) and, for consistency,
+  `atlas-warmup.yml` and `enrich.yml` (no Playwright) so every workflow runs on one known OS.
+- Guard: `scripts/workflow-runner-guard.ts` + `scripts/workflow-runner-guard.test.ts`. It flags
+  `-latest`, other explicit images, missing `runs-on`, block-form and `${{ matrix.* }}` expressions
+  on any job that runs `playwright install`, and also asserts no composite action under
+  `.github/actions/` installs Playwright (composite actions inherit the caller's runner).
+- AC3 (manual crawler run) and AC4 (CI on the fix PR) are integration checks verified on GitHub Actions.
