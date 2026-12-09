@@ -19,7 +19,7 @@ permissions:
 jobs:
   enrich:
     name: Enrich Pending/Failed Offers
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # pinned so every workflow shares one OS — spec 092
     timeout-minutes: 20
     environment: Production  # grants access to MONGODB_URI and GEMINI_API_KEY secrets
 

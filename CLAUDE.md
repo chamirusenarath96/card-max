@@ -365,6 +365,8 @@ gh run view <run-id> --log-failed
 
 All four jobs must show `conclusion: success` before a feature is considered shipped.
 
+**Runner image is pinned:** every workflow job uses `runs-on: ubuntu-24.04` because Playwright only supports specific Ubuntu releases (spec 092 — `ubuntu-latest` moving to 26.04 broke the crawler). Do not switch back to `ubuntu-latest`; before bumping the pin, check Playwright's supported-OS list and update `PINNED_RUNNER` in `scripts/workflow-runner-guard.ts` (its test enforces the pin).
+
 ---
 
 ## Scheduled Automation

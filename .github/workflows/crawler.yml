@@ -17,7 +17,7 @@ on:
 jobs:
   crawl:
     name: Scrape Bank Offers
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # pinned for Playwright OS support — spec 092
     timeout-minutes: 30
     environment: Production  # grants access to MONGODB_URI and Vercel secrets
     permissions:
