@@ -1711,6 +1711,7 @@ All feature specs live in `specs/`:
 | `specs/features/082-crawler-run-history.md` | Persisted per-run crawler results on /admin/crawler; active-only admin bank counts |
 | `specs/features/083-full-offer-details.md` | Full offer details: NTB detail pages, shared detail-fetch helper, 2000-char descriptions for every bank |
 | `specs/features/084-applicable-dates-strict-date-policy.md` | Deterministic date normalisation (ranges + weekday rules → `applicableDates`), required `validFrom`/`validUntil`, weekday-aware `activeOn` |
+| `specs/features/093-crawler-failure-issue-dedup-and-failed-step.md` | Crawler failure issues: one issue per root cause (signature de-dup), failed step + output tail (#221) |
 
 ---
 
