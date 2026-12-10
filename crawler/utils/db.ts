@@ -5,7 +5,7 @@ import mongoose from "mongoose";
 import { OfferModel } from "../../src/lib/models/offer.model";
 import { CrawlerRunModel } from "../../src/lib/models/crawlerRun.model";
 import type { ICrawlerRun, ICrawlerBankSummary, ICrawlerRunFailure } from "../../src/lib/models/crawlerRun.model";
-import type { OfferInput } from "../../specs/data/offer.schema";
+import type { OfferInput, Bank } from "../../specs/data/offer.schema";
 
 export async function connectDb(uri: string): Promise<void> {
   await mongoose.connect(uri, { dbName: "card-max" });
@@ -122,7 +122,7 @@ export async function upsertOffers(offers: OfferInput[]): Promise<UpsertResult> 
  * Mark all offers for a bank that were NOT in the latest scrape as expired.
  */
 export async function expireStaleOffers(
-  bank: string,
+  bank: Bank,
   activeOffers: OfferInput[]
 ): Promise<number> {
   const activeTitles = activeOffers.map((o) => o.title);
