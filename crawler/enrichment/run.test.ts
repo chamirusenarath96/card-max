@@ -159,6 +159,46 @@ describe("enrichment run pipeline", () => {
     expect(enrichOfferMock.mock.calls.length).toBeLessThan(8);
   });
 
+  it("leaves offers the halted run never reached untouched, so they stay pending (spec 090 AC11)", async () => {
+    process.env.MONGODB_URI = "mongodb://localhost:27017/test";
+    process.env.GEMINI_API_KEY = "test-key";
+
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    // A re-scrape wave: many offers flipped to pending at once
+    const offers = Array.from({ length: 30 }, (_, i) => mockOffer({ _id: `offer-${i}` }));
+    const findMock = vi.fn().mockReturnValue({ lean: () => Promise.resolve(offers) });
+    const updateOneMock = vi.fn().mockResolvedValue(undefined);
+    const enrichOfferMock = vi.fn().mockResolvedValue({ enrichmentStatus: "failed" });
+
+    vi.doMock("dotenv", () => ({ default: { config: vi.fn() }, config: vi.fn() }));
+    vi.doMock("mongoose", () => ({
+      default: { connect: vi.fn().mockResolvedValue(undefined), disconnect: vi.fn().mockResolvedValue(undefined) },
+    }));
+    vi.doMock("../../src/lib/models/offer.model", () => ({
+      OfferModel: { find: findMock, updateOne: updateOneMock },
+    }));
+    vi.doMock("./enrichOffer", () => ({ enrichOffer: enrichOfferMock }));
+
+    await import("./run");
+    await vi.waitFor(() => expect(exitSpy).toHaveBeenCalled());
+
+    // Only offers that were actually enriched get a status write
+    const writtenIds = updateOneMock.mock.calls.map(([filter]) => (filter as { _id: string })._id);
+    expect(writtenIds.length).toBe(enrichOfferMock.mock.calls.length);
+    expect(writtenIds.length).toBeLessThan(offers.length);
+
+    // The rest received no write at all — their stored status remains "pending"
+    const untouched = offers.filter((o) => !writtenIds.includes(o._id));
+    expect(untouched.length).toBeGreaterThan(0);
+    for (const call of updateOneMock.mock.calls) {
+      expect(untouched.map((o) => o._id)).not.toContain((call[0] as { _id: string })._id);
+    }
+  });
+
   it("does not trip the circuit breaker for an offer that succeeds after an internal provider-cooldown retry (spec 057 AC17)", async () => {
     process.env.MONGODB_URI = "mongodb://localhost:27017/test";
     process.env.GEMINI_API_KEY = "test-key";

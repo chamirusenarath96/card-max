@@ -222,3 +222,49 @@ describe("boc scraper", () => {
     expect(primaryFetchHtml).toHaveBeenCalled();
   });
 });
+
+// ── Spec 090 (AC5, AC6) + spec 083 (AC6) ─────────────────────────────────────
+const MULTI_PARAGRAPH_HTML = (descriptionInner: string) => `
+<html><body>
+  <a href="/personal-banking/card-offers/dining/kingsbury/product" class="swiper-slide product unique">
+    <div class="offers-panel"><div class="offer"><p><strong>20% OFF*</strong></p></div></div>
+    <div class="product-detail">
+      <div class="top">
+        <h4>Kingsbury</h4>
+        <div class="description">${descriptionInner}</div>
+        <table class="highligh-box"><tr><td>Expiration date : </td><td>31 Dec 2026</td></tr></table>
+      </div>
+    </div>
+  </a>
+</body></html>`;
+
+describe("boc scraper — structured descriptions (spec 090)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getConfiguredProviders).mockReturnValue([]);
+    vi.mocked(orderedProvidersForBank).mockReturnValue([]);
+  });
+
+  it("keeps paragraph line breaks with no tags or entities (AC5, AC6)", async () => {
+    vi.mocked(fetchHtml).mockResolvedValue(
+      MULTI_PARAGRAPH_HTML("<p>20% off on Food&nbsp;&amp;&nbsp;Beverages.</p><p>Valid for dine-in only.</p>"),
+    );
+
+    const offers = await scrape();
+    const kingsbury = offers.find((o) => o.merchant === "Kingsbury");
+
+    expect(kingsbury?.description).toBe("20% off on Food & Beverages.\n\nValid for dine-in only.");
+    expect(kingsbury?.description).not.toMatch(/<[^>]+>|&nbsp;|&amp;/);
+  });
+
+  it("keeps a listing description longer than 300 chars (spec 083 AC6)", async () => {
+    const long = "Enjoy this discount at every outlet island-wide on weekdays. ".repeat(8);
+    vi.mocked(fetchHtml).mockResolvedValue(MULTI_PARAGRAPH_HTML(`<p>${long}</p>`));
+
+    const offers = await scrape();
+    const kingsbury = offers.find((o) => o.merchant === "Kingsbury");
+
+    expect(kingsbury!.description!.length).toBeGreaterThan(300);
+    expect(kingsbury!.description!.length).toBeLessThanOrEqual(2000);
+  });
+});

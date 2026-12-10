@@ -140,6 +140,29 @@ describe("upsertOffers", () => {
     expect(update.$set.enrichmentStatus).toBe("pending");
   });
 
+  // Spec 090 AC12 — mock-based approximation of the re-scrape wave.
+  // TODO: integration test needs real DB
+  it("marks enrichmentStatus pending when only the description grows past the old 300-char cap (spec 090)", async () => {
+    const oldTruncated = "a".repeat(300);
+    mockFindOne.mockReturnValue({
+      lean: () =>
+        Promise.resolve({
+          title: MOCK_OFFER.title,
+          description: oldTruncated,
+          merchant: MOCK_OFFER.merchant,
+          category: MOCK_OFFER.category,
+          validFrom: MOCK_OFFER.validFrom,
+          validUntil: MOCK_OFFER.validUntil,
+        }),
+    });
+    mockFindOneAndUpdate.mockResolvedValue({ createdAt: new Date("2026-01-01"), updatedAt: new Date() });
+
+    await upsertOffers([{ ...MOCK_OFFER, description: `${oldTruncated} and the rest.\n\n• Term one\n• Term two` }]);
+
+    const [, update] = mockFindOneAndUpdate.mock.calls[0];
+    expect(update.$set.enrichmentStatus).toBe("pending");
+  });
+
   it("does not set enrichmentStatus when nothing enrichment-relevant changed", async () => {
     mockFindOne.mockReturnValue({
       lean: () =>

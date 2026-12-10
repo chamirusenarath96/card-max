@@ -185,3 +185,72 @@ describe("hnb scraper", () => {
     );
   });
 });
+
+// ── Spec 090: full, structured descriptions (AC3, AC4, AC6) ───────────────────
+const LONG_STRUCTURED_CONTENT = `
+  <p>Enjoy an exclusive 20% discount on the total bill at Kingsbury Hotel restaurants when you pay
+  with your HNB Credit Card. This offer is valid for dine-in customers only and cannot be combined
+  with any other promotion running at the outlet.</p>
+  <p><strong>Terms &amp; Conditions</strong></p>
+  <ul>
+    <li>Offer valid from 1st January 2026 to 31st December 2026.</li>
+    <li>Maximum discount of Rs.&nbsp;10,000 per card per transaction.</li>
+    <li>Prior reservation is required; please mention the HNB offer when booking.</li>
+    <li>Not valid on public holidays, poya days and special event nights.</li>
+    <li>The bank shall not be held responsible for the quality of goods &amp; services.</li>
+  </ul>`;
+
+describe("hnb scraper — structured descriptions (spec 090)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("keeps > 300 chars with paragraph and bullet structure, no HTML/entities (AC3, AC6)", async () => {
+    vi.mocked(fetchJson).mockResolvedValue({
+      status: 200,
+      data: [{ ...VALID_PROMOTION, title: "20% off at Kingsbury Hotel", content: LONG_STRUCTURED_CONTENT }],
+    });
+
+    const [offer] = await scrape();
+    const description = offer!.description!;
+
+    expect(description.length).toBeGreaterThan(300);
+    expect(description.length).toBeLessThanOrEqual(2000);
+    expect(description).toContain("\n");
+    expect(description.split("\n").filter(l => l.startsWith("• "))).toHaveLength(5);
+    expect(description).toContain("Terms & Conditions");
+    expect(description).toContain("Rs. 10,000");
+    expect(description).not.toMatch(/<[^>]+>/);
+    expect(description).not.toMatch(/&nbsp;|&amp;/);
+    expect(description.endsWith("…")).toBe(false);
+  });
+
+  it("caps > 2000-char content at ≤ 2000 on a boundary, ending in … (AC4)", async () => {
+    const items = Array.from(
+      { length: 40 },
+      (_, i) => `<li>Condition ${i}: cardholders must present the physical card at the cashier before billing</li>`,
+    ).join("");
+    vi.mocked(fetchJson).mockResolvedValue({
+      status: 200,
+      data: [{ ...VALID_PROMOTION, content: `<p>Long terms below.</p><ul>${items}</ul>` }],
+    });
+
+    const [offer] = await scrape();
+    const description = offer!.description!;
+
+    expect(description.length).toBeLessThanOrEqual(2000);
+    expect(description.endsWith("…")).toBe(true);
+    // Cut on a line boundary: the last kept line is a complete bullet
+    const lastLine = description.slice(0, -1).split("\n").pop()!;
+    expect(lastLine).toMatch(/^• Condition \d+: .* billing$/);
+  });
+
+  it("leaves description undefined when content is empty", async () => {
+    vi.mocked(fetchJson).mockResolvedValue({
+      status: 200,
+      data: [{ ...VALID_PROMOTION, content: "" }],
+    });
+    const [offer] = await scrape();
+    expect(offer?.description).toBeUndefined();
+  });
+});

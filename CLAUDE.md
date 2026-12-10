@@ -53,6 +53,10 @@ Next.js 16 (App Router) on Vercel
 Crawler (GitHub Actions daily cron)
   └── /crawler/scrapers/    → one scraper file per bank
   └── /crawler/utils/       → shared helpers (http, parse, db)
+  └── /crawler/utils/htmlText.ts        → structure-preserving HTML-to-text for
+                                          offer descriptions — spec 090
+  └── /crawler/utils/truncate.ts        → shared `truncateDescription()` (≤ 2000,
+                                          line/sentence/word boundary) — specs 083/090
   └── /crawler/utils/proxyFetch.ts      → direct fetch first, proxy on 403/block
   └── /crawler/utils/proxyProviders/    → provider registry + Bright Data
                                           (Unlocker, Residential) and legacy

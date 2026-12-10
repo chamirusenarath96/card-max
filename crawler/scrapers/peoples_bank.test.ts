@@ -620,3 +620,55 @@ describe("peoples_bank scraper", () => {
     });
   });
 });
+
+// ── Spec 090 (AC5, AC6) + spec 083 (AC6) ─────────────────────────────────────
+const STRUCTURED_OFFER_CARD_HTML = (spanInner: string) => `
+<!DOCTYPE html><html><body>
+<section>
+  <article class="offer-card" role="article">
+    <div class="discount-badge">30%</div>
+    <div class="offer-image">
+      <a href="https://www.peoplesbank.lk/promotion/arpico-30-off-credit/"><img src="https://www.peoplesbank.lk/a.jpg" alt="Arpico" /></a>
+    </div>
+    <div class="card-content">
+      <div class="promo-short fw-medium">Arpico</div>
+      <div class="meta"><span class="merchant-name">${spanInner}</span></div>
+    </div>
+  </article>
+</section>
+</body></html>`;
+
+describe("peoples_bank scraper — structured descriptions (spec 090)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("keeps <br>-separated lines with no tags or entities (AC5, AC6)", async () => {
+    vi.mocked(fetchHtml).mockResolvedValueOnce(
+      STRUCTURED_OFFER_CARD_HTML(
+        "30% off on Fresh Vegetables &amp; Fruit<br>Minimum Bill Value&nbsp;- Rs.4,000/-<br/>Maximum Discount - Rs.1,000/- ...See more",
+      ),
+    );
+    vi.mocked(fetchHtml).mockResolvedValue(NO_PROMOTIONS_HTML);
+
+    const offers = await scrape();
+    const arpico = offers.find((o) => o.merchant === "Arpico");
+
+    expect(arpico?.description).toBe(
+      "30% off on Fresh Vegetables & Fruit\nMinimum Bill Value - Rs.4,000/-\nMaximum Discount - Rs.1,000/-",
+    );
+    expect(arpico?.description).not.toMatch(/<[^>]+>|&nbsp;|&amp;/);
+  });
+
+  it("keeps a description longer than 300 chars (spec 083 AC6)", async () => {
+    const long = "Valid at all outlets island-wide for People's Bank Credit Cardholders. ".repeat(8);
+    vi.mocked(fetchHtml).mockResolvedValueOnce(STRUCTURED_OFFER_CARD_HTML(long));
+    vi.mocked(fetchHtml).mockResolvedValue(NO_PROMOTIONS_HTML);
+
+    const offers = await scrape();
+    const arpico = offers.find((o) => o.merchant === "Arpico");
+
+    expect(arpico!.description!.length).toBeGreaterThan(300);
+    expect(arpico!.description!.length).toBeLessThanOrEqual(2000);
+  });
+});

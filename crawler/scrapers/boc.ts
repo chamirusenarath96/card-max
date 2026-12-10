@@ -16,6 +16,8 @@ import { OfferInputSchema, type OfferInput } from "../../specs/data/offer.schema
 import { fetchHtml, sleep } from "../utils/http";
 import { fetchHtmlWithProxyFallback } from "../utils/proxyFetch";
 import { parseDiscount } from "../utils/parseDiscount";
+import { htmlToStructuredText } from "../utils/htmlText";
+import { truncateDescription } from "../utils/truncate";
 
 const BASE_URL = "https://www.boc.lk";
 
@@ -59,7 +61,7 @@ export async function scrape(): Promise<OfferInput[]> {
           bankDisplayName: "Bank of Ceylon",
           title: card.title.substring(0, 300),
           merchant: card.title.substring(0, 100),
-          description: card.description?.substring(0, 300) || undefined,
+          description: card.description ? truncateDescription(card.description) || undefined : undefined,
           merchantLogoUrl: card.imageUrl,
           ...discount,
           category,
@@ -138,7 +140,7 @@ function parseOfferCards(html: string, pageUrl: string): OfferCard[] {
     const descMatch = block.match(
       /<div[^>]+class="[^"]*\bdescription\b[^"]*"[^>]*>([\s\S]*?)<\/div>/i,
     );
-    const description = descMatch ? cleanText(descMatch[1]!) : undefined;
+    const description = descMatch ? htmlToStructuredText(descMatch[1]!) || undefined : undefined;
 
     // Image URL from <img> inside the block
     const imgMatch = block.match(/<img\b[^>]+src="([^"]+)"[^>]*>/i);

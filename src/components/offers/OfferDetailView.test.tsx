@@ -126,3 +126,24 @@ describe("OfferDetailView", () => {
     expect(screen.getByText("Cargills")).toBeInTheDocument();
   });
 });
+
+// ── Spec 090 AC7 / AC10: structured descriptions ─────────────────────────────
+describe("OfferDetailView — structured description (spec 090)", () => {
+  it("renders stored line breaks with whitespace-pre-line + break-words (AC7)", () => {
+    const description = "Enjoy 20% off.\n\nTerms & Conditions\n• Prior reservation required\n• Not valid on poya days";
+    render(<OfferDetailView offer={{ ...BASE_OFFER, description }} similarOffers={[]} />);
+
+    const el = screen.getByTestId("offer-detail-description");
+    expect(el).toHaveClass("whitespace-pre-line");
+    expect(el).toHaveClass("break-words");
+    // Text node preserves the newlines; whitespace-pre-line turns them into visual lines
+    expect(el.textContent).toBe(description);
+  });
+
+  it("renders an existing single-line description unchanged (AC10)", () => {
+    render(<OfferDetailView offer={BASE_OFFER} similarOffers={[]} />);
+    expect(screen.getByTestId("offer-detail-description").textContent).toBe(
+      "Valid on all purchases above Rs. 2,000.",
+    );
+  });
+});

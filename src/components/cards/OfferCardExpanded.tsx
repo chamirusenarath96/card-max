@@ -13,6 +13,11 @@ import { cn } from "@/lib/utils";
 
 const DESC_LIMIT = 200;
 
+/** Collapse line breaks (and the blank lines between paragraphs) into single spaces. */
+function flattenPreview(text: string): string {
+  return text.replace(/\s*\n+\s*/g, " ").trim();
+}
+
 interface Props {
   offer: Offer;
 }
@@ -23,9 +28,12 @@ export function OfferCardExpanded({ offer }: Props) {
   const badgeLabel = getBadgeLabel(offer.offerType, offer.discountPercentage);
   const [descExpanded, setDescExpanded] = useState(false);
 
-  const desc = offer.description ?? "";
+  const desc = (offer.description ?? "").replace(/\r\n?/g, "\n");
   const isLong = desc.length > DESC_LIMIT;
-  const shownDesc = isLong && !descExpanded ? `${desc.slice(0, DESC_LIMIT)}…` : desc;
+  // Spec 090: the collapsed preview flows on one line (newlines → spaces) so it never shows a
+  // lone bullet or line break; the expanded state keeps the stored paragraph/bullet structure.
+  const shownDesc =
+    isLong && !descExpanded ? `${flattenPreview(desc).slice(0, DESC_LIMIT)}…` : desc;
 
   return (
     <Link
@@ -91,7 +99,7 @@ export function OfferCardExpanded({ offer }: Props) {
             {desc && (
               <div className="mb-3">
                 <p
-                  className="text-sm text-muted-foreground"
+                  className="whitespace-pre-line break-words text-sm text-muted-foreground"
                   data-testid="offer-description"
                 >
                   {shownDesc}
