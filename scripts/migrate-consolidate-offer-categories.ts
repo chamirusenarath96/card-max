@@ -28,8 +28,10 @@ dotenv.config({ path: ".env.local" });
 dotenv.config();
 
 import { fileURLToPath } from "url";
+import type { QueryFilter } from "mongoose";
 import { connectDb, disconnectDb } from "../crawler/utils/db";
 import { OfferModel } from "../src/lib/models/offer.model";
+import type { Offer } from "../specs/data/offer.schema";
 
 const MAPPINGS: Array<{ from: string; to: string }> = [
   { from: "lodging", to: "travel" },
@@ -48,7 +50,9 @@ export async function main(): Promise<void> {
   let grandTotal = 0;
 
   for (const { from, to } of MAPPINGS) {
-    const filter = { category: from };
+    // "lodging"/"clothing" predate the current Category enum (spec 048 removed them),
+    // so they can't type-check against QueryFilter<Offer> — cast is intentional here.
+    const filter = { category: from } as QueryFilter<Offer>;
     const total = await OfferModel.countDocuments(filter);
 
     if (total === 0) {

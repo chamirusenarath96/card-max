@@ -19,14 +19,14 @@ import * as ntb from "./scrapers/ntb";
 import * as amex from "./scrapers/amex";
 import * as peoples_bank from "./scrapers/peoples_bank";
 import * as boc from "./scrapers/boc";
-import type { OfferInput } from "../specs/data/offer.schema";
+import type { OfferInput, Bank } from "../specs/data/offer.schema";
 
 interface ScraperModule {
   scrape: () => Promise<OfferInput[]>;
 }
 
 interface ScraperConfig {
-  name: string;
+  name: Bank;
   module: ScraperModule;
 }
 
