@@ -7,7 +7,7 @@
 - [x] Spec reviewed
 - [x] Implementation started
 - [x] Tests written
-- [ ] Done
+- [x] Done
 
 ## Purpose
 HNB offer details (and every other bank's) stop mid-sentence because each scraper cuts
@@ -120,7 +120,7 @@ it may now contain newline characters. See `specs/api/openapi.yaml`.
 - [x] AC10: Existing single-line descriptions render unchanged (no extra blank lines, same preview).
 - [x] AC11: A unit test in `crawler/enrichment/run.test.ts` confirms that when the circuit breaker
   halts a run, offers not yet processed remain `pending` (their status is not written).
-- [ ] AC12: The implementer records the expected re-enrichment wave size and drain estimate in this
+- [x] AC12: The implementer records the expected re-enrichment wave size and drain estimate in this
   spec's Notes before marking it Done.
 - [x] AC13: All local verification gates pass (`type-check`, `lint`, `test`, `build`); no unit test
   makes a real network request.
