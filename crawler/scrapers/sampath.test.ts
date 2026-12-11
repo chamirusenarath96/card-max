@@ -342,3 +342,43 @@ describe("sampath scraper", () => {
     expect(offers.map((o) => o.merchant)).toEqual(["Pizza Hut", "Singhagiri Plaza"]);
   });
 });
+
+// ── Spec 090 (AC5, AC6) + spec 083 (AC6) ─────────────────────────────────────
+describe("sampath scraper — structured descriptions (spec 090)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("puts each cards_new title/description pair on its own line (AC5, AC6)", async () => {
+    vi.mocked(fetchJson).mockResolvedValue({ data: [VALID_PROMOTION] });
+
+    const offers = await scrape();
+
+    expect(offers[0].description).toBe(
+      "Promotion Period: Valid till 31st December 2025\nEligible Card Categories: Sampath Mastercard & Visa Credit Cards",
+    );
+    expect(offers[0].description).not.toMatch(/<[^>]+>|&nbsp;|&amp;/);
+  });
+
+  it("keeps the description field's paragraph structure when cards_new is empty", async () => {
+    vi.mocked(fetchJson).mockResolvedValue({
+      data: [{ ...VALID_PROMOTION, cards_new: [], description: "<p>First&nbsp;para.</p><ul><li>One</li><li>Two</li></ul>" }],
+    });
+
+    const offers = await scrape();
+
+    expect(offers[0].description).toBe("First para.\n\n• One\n• Two");
+  });
+
+  it("keeps cards_new text longer than 300 chars (spec 083 AC6)", async () => {
+    const long = "Applicable to all Sampath credit cards at every outlet. ".repeat(8);
+    vi.mocked(fetchJson).mockResolvedValue({
+      data: [{ ...VALID_PROMOTION, cards_new: [{ title: "Terms", description: `<span>${long}</span>`, icon_url: "", order_id: 1 }] }],
+    });
+
+    const offers = await scrape();
+
+    expect(offers[0].description!.length).toBeGreaterThan(300);
+    expect(offers[0].description!.length).toBeLessThanOrEqual(2000);
+  });
+});

@@ -7,6 +7,8 @@
 import { OfferInputSchema, type OfferInput } from "../../specs/data/offer.schema";
 import { fetchJson } from "../utils/http";
 import { parseDiscount } from "../utils/parseDiscount";
+import { htmlToStructuredText } from "../utils/htmlText";
+import { truncateDescription } from "../utils/truncate";
 import { getConfiguredProviders, getBankProviderMap, orderedProvidersForBank } from "../utils/proxyProviders/registry";
 
 const API_URL = "https://www.sampath.lk/api/card-promotions";
@@ -117,11 +119,12 @@ function buildDescription(item: SampathPromotion): string | undefined {
       if (!card.title || !card.description) continue;
       if (/^partner$/i.test(card.title.trim())) continue;
       const value = cleanText(card.description);
-      if (value) lines.push(`${card.title}: ${value}`);
+      if (value) lines.push(`${cleanText(card.title)}: ${value}`);
     }
-    if (lines.length) return lines.join(" | ").substring(0, 300);
+    // Spec 090: one title/description pair per line
+    if (lines.length) return truncateDescription(lines.join("\n"));
   }
-  if (item.description) { const cleaned = cleanText(item.description); if (cleaned) return cleaned.substring(0, 300); }
+  if (item.description) { const structured = htmlToStructuredText(item.description); if (structured) return truncateDescription(structured); }
   return undefined;
 }
 function mapCategory(raw: string): OfferInput["category"] {

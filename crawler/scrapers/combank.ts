@@ -17,6 +17,8 @@ import { OfferInputSchema, type OfferInput } from "../../specs/data/offer.schema
 import { fetchHtml, pLimit, sleep } from "../utils/http";
 import { fetchHtmlWithProxyFallback } from "../utils/proxyFetch";
 import { parseDiscount } from "../utils/parseDiscount";
+import { htmlToStructuredText } from "../utils/htmlText";
+import { truncateDescription } from "../utils/truncate";
 
 const LISTING_URL = "https://www.combank.lk/rewards-promotions";
 const BASE_URL = "https://www.combank.lk";
@@ -223,15 +225,30 @@ function buildDate(day: string, month: string, year: string): Date | undefined {
   return isNaN(d.getTime()) ? undefined : d;
 }
 
-/** Extract short description from the first <p> after the heading */
+/**
+ * Extract the offer body that follows the title heading (specs 083 + 090): every paragraph,
+ * list and table in the content region, with paragraph and bullet structure preserved, capped
+ * at the schema max (2000). The region ends at the page footer/aside/end of main content.
+ */
 function extractDescription(html: string, title: string): string | undefined {
-  // Remove the title heading from text, then take first real paragraph
-  const pMatch = html.match(/<p[^>]*>([\s\S]{20,300}?)<\/p>/i);
-  if (!pMatch) return undefined;
-  const text = cleanText(pMatch[1]);
-  // Avoid returning the title itself
-  if (text.toLowerCase() === title.toLowerCase()) return undefined;
-  return text.substring(0, 300) || undefined;
+  const h2End = html.search(/<\/h2>/i);
+  let region = h2End >= 0 ? html.slice(h2End + 5) : html;
+  const stop = region.search(/<(?:footer|aside|nav)\b|<\/(?:main|article)>/i);
+  if (stop >= 0) region = region.slice(0, stop);
+
+  const blocks: string[] = [];
+  const blockRe = /<(p|ul|ol|table)\b[^>]*>[\s\S]*?<\/\1>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = blockRe.exec(region)) !== null) {
+    const text = htmlToStructuredText(m[0]);
+    if (!text || text.length < 3) continue;
+    // Avoid repeating the title itself
+    if (text.toLowerCase() === title.toLowerCase()) continue;
+    blocks.push(text);
+  }
+  if (!blocks.length) return undefined;
+  // Paragraphs one blank line apart; consecutive lists stay tight via the helper's own rule
+  return truncateDescription(blocks.join("\n\n")) || undefined;
 }
 
 function extractFirst(html: string, pattern: RegExp): string | undefined {

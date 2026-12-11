@@ -10,6 +10,8 @@
 import { OfferInputSchema, type OfferInput } from "../../specs/data/offer.schema";
 import { fetchJson, sleep } from "../utils/http";
 import { parseDiscount } from "../utils/parseDiscount";
+import { htmlToStructuredText } from "../utils/htmlText";
+import { truncateDescription } from "../utils/truncate";
 
 const API_URL = "https://venus.hnb.lk/api/get_all_pcard_promotions";
 const SOURCE_URL = "https://www.hnb.lk/personal/cards/credit-cards";
@@ -180,11 +182,14 @@ function extractDiscount(content: string): string | undefined {
   return match ? match[0].trim() : undefined;
 }
 
-/** Extract a short description from HTML content */
-function extractDescription(content: string): string | undefined {
-  const text = stripHtml(content);
+/**
+ * Extract the full, structured description from the API's HTML content (spec 090):
+ * paragraphs and bullet terms keep their line structure, capped at the schema max (2000).
+ */
+function extractDescription(content: string | null | undefined): string | undefined {
+  const text = htmlToStructuredText(content);
   if (!text) return undefined;
-  return text.substring(0, 300).trim() || undefined;
+  return truncateDescription(text) || undefined;
 }
 
 /** Map content to a category */

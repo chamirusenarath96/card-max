@@ -5,7 +5,7 @@
 ## Status
 - [x] Spec drafted
 - [ ] Spec reviewed
-- [ ] Implementation started
+- [x] Implementation started — step (1) (`truncateDescription` + cap removal) shipped with spec 090 (#193)
 - [ ] Tests written
 - [ ] Done
 
@@ -171,10 +171,10 @@ first Daily Crawler run after merge.
 - [ ] AC4: `getDetailFetchStats(bank)` reports attempted/succeeded/failed/viaProxy matching the
   results, and `crawler/run.ts` copies it into that bank's `RunSummary.detailPages` and logs the
   one-line count.
-- [ ] AC5: `truncateDescription()` returns input ≤ max unchanged (no `…`). Longer input is cut at a
+- [x] AC5: `truncateDescription()` returns input ≤ max unchanged (no `…`). Longer input is cut at a
   sentence or word boundary, ends in `…`, and is ≤ max. It never cuts mid-word unless a single word
   exceeds max.
-- [ ] AC6: No scraper applies a `description` cap below 2000. Every `description.substring(0, 300)`
+- [x] AC6: No scraper applies a `description` cap below 2000. Every `description.substring(0, 300)`
   (and ComBank's `{20,300}` paragraph regex limit) is gone, and all scrapers go through
   `truncateDescription`.
 - [ ] AC7: **NTB:** for each promo card, the detail page at its `sourceUrl` is fetched through

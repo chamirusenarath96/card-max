@@ -72,7 +72,10 @@ export function OfferDetailView({ offer, similarOffers }: Props) {
             </p>
 
             {offer.description && (
-              <p data-testid="offer-detail-description" className="text-sm text-muted-foreground">
+              <p
+                data-testid="offer-detail-description"
+                className="whitespace-pre-line break-words text-sm text-muted-foreground"
+              >
                 {offer.description}
               </p>
             )}

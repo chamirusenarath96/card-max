@@ -131,3 +131,55 @@ describe("combank scraper", () => {
   });
 });
 
+
+// ── Spec 090 (AC5, AC6) + spec 083 (AC6): full, structured detail body ─────────
+const MULTI_PARAGRAPH_DETAIL_HTML = `
+<html><body>
+  <nav><ul><li>Home</li><li>Cards</li></ul></nav>
+  <main>
+  <h2>20% discount at Kingsbury Hotel</h2>
+  <p>Enjoy 20% off on the total bill at Kingsbury Hotel restaurants with your Commercial Bank Credit Card. Valid till 31st December 2026.</p>
+  <p>Terms&nbsp;&amp;&nbsp;Conditions</p>
+  <ul>
+    <li>Prior reservation is required.</li>
+    <li>Not valid on public holidays &amp; poya days.</li>
+  </ul>
+  </main>
+  <footer><p>© Commercial Bank of Ceylon PLC</p></footer>
+</body></html>
+`;
+
+describe("combank scraper — structured descriptions (spec 090)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("keeps every paragraph and bullet of the detail body with line breaks (AC5, AC6)", async () => {
+    vi.mocked(fetchHtml)
+      .mockResolvedValueOnce(LISTING_HTML)
+      .mockResolvedValue(MULTI_PARAGRAPH_DETAIL_HTML);
+
+    const offers = await scrape();
+    const description = offers[0]!.description!;
+
+    expect(description).toBe(
+      "Enjoy 20% off on the total bill at Kingsbury Hotel restaurants with your Commercial Bank Credit Card. Valid till 31st December 2026.\n\n" +
+        "Terms & Conditions\n\n" +
+        "• Prior reservation is required.\n" +
+        "• Not valid on public holidays & poya days.",
+    );
+    expect(description).not.toMatch(/<[^>]+>|&nbsp;|&amp;/);
+    expect(description).not.toContain("Commercial Bank of Ceylon PLC");
+  });
+
+  it("keeps a first paragraph longer than 300 chars (spec 083 AC6)", async () => {
+    const longPara = "Cardholders enjoy this offer on every visit to the outlet. ".repeat(10);
+    vi.mocked(fetchHtml)
+      .mockResolvedValueOnce(LISTING_HTML)
+      .mockResolvedValue(`<html><body><h2>15% discount at Pizza Hut</h2><p>${longPara}</p></body></html>`);
+
+    const offers = await scrape();
+    expect(offers[0]!.description!.length).toBeGreaterThan(300);
+    expect(offers[0]!.description!.length).toBeLessThanOrEqual(2000);
+  });
+});

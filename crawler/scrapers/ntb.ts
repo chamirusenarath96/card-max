@@ -15,6 +15,7 @@
  */
 import { OfferInputSchema, type OfferInput } from "../../specs/data/offer.schema";
 import { parseDiscount } from "../utils/parseDiscount";
+import { truncateDescription } from "../utils/truncate";
 import { fetchHtmlSessioned, sleep } from "../utils/http";
 import { getConfiguredProviders, getBankProviderMap, orderedProvidersForBank } from "../utils/proxyProviders/registry";
 
@@ -313,7 +314,7 @@ function pushValidOffers(
       bankDisplayName: "Nations Trust Bank",
       title,
       merchant: row.merchant,
-      description: row.offerText.substring(0, 300) || undefined,
+      description: truncateDescription(row.offerText) || undefined,
       merchantLogoUrl: pageImageUrl || undefined,
       ...discount,
       category,
@@ -408,7 +409,7 @@ function parsePromoCards(html: string): OfferInput[] {
       bankDisplayName: "Nations Trust Bank",
       title: (offerText || merchant).substring(0, 80),
       merchant,
-      description: offerText.substring(0, 300) || undefined,
+      description: truncateDescription(offerText) || undefined,
       merchantLogoUrl: image,
       ...parseDiscount(extractDiscount(offerText) ?? (offerText.substring(0, 100) || undefined)),
       category: detectCategory(merchant, `${tag} ${offerText}`),

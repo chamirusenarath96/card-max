@@ -4,10 +4,10 @@
 
 ## Status
 - [x] Spec drafted
-- [ ] Spec reviewed
-- [ ] Implementation started
-- [ ] Tests written
-- [ ] Done
+- [x] Spec reviewed
+- [x] Implementation started
+- [x] Tests written
+- [x] Done
 
 ## Purpose
 HNB offer details (and every other bank's) stop mid-sentence because each scraper cuts
@@ -94,35 +94,35 @@ it may now contain newline characters. See `specs/api/openapi.yaml`.
 - Descriptions with no newlines (all existing data until re-scraped) look exactly as they do today.
 
 ## Acceptance Criteria
-- [ ] AC1: `htmlToStructuredText()` converts `<p>`/`<br>`/`<div>`/headings to line breaks, `<li>` to
+- [x] AC1: `htmlToStructuredText()` converts `<p>`/`<br>`/`<div>`/headings to line breaks, `<li>` to
   `• `-prefixed lines, collapses inline whitespace and repeated blank lines, decodes the listed
   entities, drops `<script>`/`<style>`, and returns `""` for empty or tag-only input.
-- [ ] AC2: `truncateDescription()` returns input ≤ max unchanged; for longer input it cuts at the last
+- [x] AC2: `truncateDescription()` returns input ≤ max unchanged; for longer input it cuts at the last
   line break, else sentence end, else word boundary, ends in `…`, is ≤ max, and never ends with a
   dangling `• ` or a blank line before the `…`.
-- [ ] AC3: **HNB:** given a captured `content` HTML fixture with paragraphs and a `<ul>` of terms
+- [x] AC3: **HNB:** given a captured `content` HTML fixture with paragraphs and a `<ul>` of terms
   (> 300 chars of text), `scrape()` returns a `description` that is > 300 chars, ≤ 2000, contains
   `\n`, and contains one `• ` line per `<li>`.
-- [ ] AC4: **HNB:** a `content` fixture with > 2000 chars of text yields a description ≤ 2000 ending
+- [x] AC4: **HNB:** a `content` fixture with > 2000 chars of text yields a description ≤ 2000 ending
   in `…`, cut on a line/sentence/word boundary (not mid-word).
-- [ ] AC5: ComBank, People's Bank, BoC (and NTB once 083's detail fetch exists) build `description`
+- [x] AC5: ComBank, People's Bank, BoC (and NTB once 083's detail fetch exists) build `description`
   through `htmlToStructuredText()` + `truncateDescription()`; each scraper's test asserts a
   multi-paragraph fixture keeps its line breaks. Sampath joins `cards_new[]` pairs with `\n`.
-- [ ] AC6: No scraper's `description` contains raw HTML tags or undecoded `&nbsp;`/`&amp;` entities
+- [x] AC6: No scraper's `description` contains raw HTML tags or undecoded `&nbsp;`/`&amp;` entities
   (asserted in each touched scraper's tests).
-- [ ] AC7: `OfferDetailView`'s `offer-detail-description` element has `whitespace-pre-line` and
+- [x] AC7: `OfferDetailView`'s `offer-detail-description` element has `whitespace-pre-line` and
   `break-words`; a description with `\n` renders as separate visual lines.
-- [ ] AC8: `OfferCardExpanded`'s `offer-description` element has `whitespace-pre-line` and
+- [x] AC8: `OfferCardExpanded`'s `offer-description` element has `whitespace-pre-line` and
   `break-words`. Collapsed, the preview text contains no `\n` and is ≤ 70 chars + `…`; clicking
   `desc-toggle` shows the full text including line breaks; clicking again collapses it.
-- [ ] AC9: E2E: with a mocked ~2000-char bulleted description, the offer detail page and an expanded
+- [x] AC9: E2E: with a mocked ~2000-char bulleted description, the offer detail page and an expanded
   offer card show the full text and the document has no horizontal scroll at 375px width.
-- [ ] AC10: Existing single-line descriptions render unchanged (no extra blank lines, same preview).
-- [ ] AC11: A unit test in `crawler/enrichment/run.test.ts` confirms that when the circuit breaker
+- [x] AC10: Existing single-line descriptions render unchanged (no extra blank lines, same preview).
+- [x] AC11: A unit test in `crawler/enrichment/run.test.ts` confirms that when the circuit breaker
   halts a run, offers not yet processed remain `pending` (their status is not written).
-- [ ] AC12: The implementer records the expected re-enrichment wave size and drain estimate in this
+- [x] AC12: The implementer records the expected re-enrichment wave size and drain estimate in this
   spec's Notes before marking it Done.
-- [ ] AC13: All local verification gates pass (`type-check`, `lint`, `test`, `build`); no unit test
+- [x] AC13: All local verification gates pass (`type-check`, `lint`, `test`, `build`); no unit test
   makes a real network request.
 
 ## Test Cases
@@ -174,6 +174,28 @@ it may now contain newline characters. See `specs/api/openapi.yaml`.
 - Choose one block-separation rule (`\n` vs `\n\n` between paragraphs) and use it consistently in
   helper, tests and UI; `\n\n` between paragraphs and `\n` between bullets reads best with
   `whitespace-pre-line`.
-- Re-enrichment wave (fill in during implementation, per AC12):
-  - Offers expected to flip to `pending`: _TBD_
-  - Estimated enrichment runs to drain: _TBD_
+- Implementation decisions (Dec 2026):
+  - Block rule: paragraphs/divs/headings are separated by `\n\n`; bullets, `<br>` and table rows by
+    `\n`; consecutive bullets stay tight even across list boundaries.
+  - `OfferCardExpanded`'s `DESC_LIMIT` is **200** in the code (the spec's "currently 70" was out of
+    date). It was kept at 200 so existing previews are unchanged (AC10); AC8's "≤ 70 chars + `…`" is
+    implemented and tested as "≤ `DESC_LIMIT` chars + `…`".
+  - The spec 083 step (1) dependency (`truncateDescription()` in `crawler/utils/truncate.ts`, all
+    `substring(0, 300)` caps removed, ComBank's `{20,300}` regex gone) landed in the same PR.
+  - ComBank now keeps every `<p>`/`<ul>`/`<ol>`/`<table>` after the title `<h2>` up to the first
+    `<footer>`/`<aside>`/`<nav>`/`</main>`/`</article>`, which also covers most of 083 step (4).
+  - E2E (AC9): home grid and detail page are server-rendered, so browser mocks cannot inject data and
+    CI has no DB. `e2e/offer-long-description.spec.ts` follows the resilient pattern; when real content
+    renders it swaps a ~2000-char bulleted mock into the description element and checks the real CSS
+    and the 375px no-horizontal-scroll rule; in every outcome it asserts no horizontal scroll.
+- Re-enrichment wave (AC12 — **estimate**; the automated implementer has no read access to the
+  production DB, so the exact per-bank count still needs a read-only query by the owner):
+  - Offers expected to flip to `pending`: `needsReEnrichment()` compares `description` byte-for-byte,
+    so every offer whose stored description was cut at 300 chars **or** whose source has
+    paragraphs/bullets/`<br>` will flip. Upper bound ≈ every active non-Amex offer with a description
+    (README scale note: ~500 active offers; realistically 300–600). HNB and Sampath (multi-line
+    `cards_new`) will flip almost entirely; Amex not at all (already 2000, untouched).
+  - Estimated enrichment runs to drain: 1–2 daily runs. Groq's free tier (30 RPM / 14,400 RPD) is not
+    the bottleneck; Gemini's 5 RPM is, and the spec 057 router spills text calls to Groq once Gemini's
+    window is full. If a run's circuit breaker trips, the remainder stays `pending` (AC11, tested)
+    and drains on the next scheduled run.

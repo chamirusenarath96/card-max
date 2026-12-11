@@ -20,6 +20,8 @@
 import { OfferInputSchema, type OfferInput } from "../../specs/data/offer.schema";
 import { fetchHtml, sleep } from "../utils/http";
 import { parseDiscount } from "../utils/parseDiscount";
+import { htmlToStructuredText } from "../utils/htmlText";
+import { truncateDescription } from "../utils/truncate";
 
 const BASE_URL = "https://www.peoplesbank.lk";
 
@@ -103,7 +105,8 @@ async function enrichWithDetailPageValidity(raw: Partial<OfferInput>): Promise<v
 
     if (validUntil) raw.validUntil = validUntil;
     if (condition) {
-      raw.description = raw.description ? `${raw.description} (${condition})` : `(${condition})`;
+      // Spec 083: truncate *after* the condition is appended so the combined text stays ≤ 2000
+      raw.description = truncateDescription(raw.description ? `${raw.description} (${condition})` : `(${condition})`);
     }
   } catch (err) {
     console.warn(
@@ -204,8 +207,8 @@ function parseViaOfferArticles(
 
     // Description from .merchant-name span
     const descMatch = block.match(/<span[^>]+class="[^"]*merchant-name[^"]*"[^>]*>([\s\S]*?)<\/span>/i);
-    const rawDescription = descMatch ? stripUiChrome(cleanText(descMatch[1]!)) : "";
-    const description = rawDescription.length > 0 ? rawDescription.substring(0, 300) : undefined;
+    const rawDescription = descMatch ? stripUiChrome(htmlToStructuredText(descMatch[1]!)) : "";
+    const description = rawDescription.length > 0 ? truncateDescription(rawDescription) : undefined;
 
     // Source URL: first <a href> inside .offer-image
     const imgLinkMatch = block.match(
@@ -282,10 +285,10 @@ function parseViaPromotionCards(
     const merchantLogoUrl = imgMatch ? toAbsoluteUrl(imgMatch[1]!) : undefined;
 
     const paras = [...block.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/gi)]
-      .map(p => stripUiChrome(cleanText(p[1]!)))
+      .map(p => stripUiChrome(htmlToStructuredText(p[1]!)))
       .filter(t => t.length > 3);
 
-    const description = paras[0]?.substring(0, 300);
+    const description = paras[0] ? truncateDescription(paras[0]) : undefined;
     const allText = paras.join(" ");
     const { validFrom, validUntil } = extractDates(allText);
 
@@ -343,8 +346,9 @@ function parseViaHeadings(
     const merchantLogoUrl = imgMatch ? imgMatch[1] : undefined;
 
     const paras = [...after.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/gi)]
-      .map(p => stripUiChrome(cleanText(p[1]!))).filter(t => t.length > 5);
-    const description = paras.find(t => t.toLowerCase() !== rawTitle.toLowerCase())?.substring(0, 300);
+      .map(p => stripUiChrome(htmlToStructuredText(p[1]!))).filter(t => t.length > 5);
+    const firstPara = paras.find(t => t.toLowerCase() !== rawTitle.toLowerCase());
+    const description = firstPara ? truncateDescription(firstPara) : undefined;
     const { validFrom, validUntil } = extractDates(paras.join(" "));
 
     const discountText = extractDiscountText(rawTitle + " " + (description ?? ""));
