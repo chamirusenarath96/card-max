@@ -31,8 +31,10 @@ import dotenv from "dotenv";
 dotenv.config({ path: ".env.local" });
 dotenv.config();
 
+import type { QueryFilter } from "mongoose";
 import { connectDb, disconnectDb } from "../crawler/utils/db";
 import { OfferModel } from "../src/lib/models/offer.model";
+import type { Offer } from "../specs/data/offer.schema";
 
 async function main(): Promise<void> {
   const mongoUri = process.env.MONGODB_URI;
@@ -44,7 +46,7 @@ async function main(): Promise<void> {
   await connectDb(mongoUri);
 
   // ── 1. Dry-run count ──────────────────────────────────────────────────────
-  const matchFilter = { offerType: "percentage", discountPercentage: 0 };
+  const matchFilter: QueryFilter<Offer> = { offerType: "percentage", discountPercentage: 0 };
   const totalMatched = await OfferModel.countDocuments(matchFilter);
 
   if (totalMatched === 0) {

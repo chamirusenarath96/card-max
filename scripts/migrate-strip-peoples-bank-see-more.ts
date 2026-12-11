@@ -32,9 +32,11 @@ dotenv.config({ path: ".env.local" });
 dotenv.config();
 
 import { fileURLToPath } from "url";
+import type { QueryFilter } from "mongoose";
 import { connectDb, disconnectDb } from "../crawler/utils/db";
 import { OfferModel } from "../src/lib/models/offer.model";
 import { stripUiChrome, TRAILING_UI_CHROME_RE } from "../crawler/scrapers/peoples_bank";
+import type { Offer } from "../specs/data/offer.schema";
 
 export async function main(): Promise<void> {
   const mongoUri = process.env.MONGODB_URI;
@@ -47,7 +49,7 @@ export async function main(): Promise<void> {
 
   // Filter MUST match only documents in the pre-migration state — offers whose
   // description or discountLabel still ends with a chrome fragment.
-  const filter = {
+  const filter: QueryFilter<Offer> = {
     bank: "peoples_bank",
     $or: [
       { description: { $regex: TRAILING_UI_CHROME_RE } },
