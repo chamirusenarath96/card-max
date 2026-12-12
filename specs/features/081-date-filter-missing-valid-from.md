@@ -37,3 +37,9 @@ were never suggested as similar either.
 | builds validFrom filter for activeTo, keeping offers with no validFrom | unit (route.test.ts) | AC2 |
 | keeps candidate offers that have no validFrom (similar) | unit (similar/route.test.ts) | AC3 |
 | existing search-fallback tests | unit (route.test.ts) | AC4 |
+
+## Update — spec 084
+After spec 084's migration (`scripts/migrate-084-offer-dates.ts`) every stored offer has both
+`validFrom` and `validUntil`, so the null-tolerant branches above (`{ validFrom: null }`,
+`{ validUntil: { $exists: false } }`) are defensive only. They are kept, now built by the shared
+`src/lib/offers/dateFilters.ts`, alongside the new `applicableDates` clauses.

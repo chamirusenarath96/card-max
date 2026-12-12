@@ -3,7 +3,7 @@ import { OfferModel } from "@/lib/models/offer.model";
 import { CrawlerRunModel, type ICrawlerRun } from "@/lib/models/crawlerRun.model";
 import { CheckCircle, XCircle, Clock } from "lucide-react";
 import { OffersTrendChart, type DailyPoint } from "./OffersTrendChart";
-import { latestBankResults, indexRunsByGithubId } from "./runStats";
+import { latestBankResults, indexRunsByGithubId, formatDatesInferred, formatSkippedInvalid } from "./runStats";
 
 const REPO = "chamirusenarath96/card-max";
 const GH_HEADERS: HeadersInit = {
@@ -197,6 +197,8 @@ export default async function CrawlerPage() {
                 <th className="hidden px-5 py-3 text-right font-medium sm:table-cell">New</th>
                 <th className="hidden px-5 py-3 text-right font-medium sm:table-cell">Updated</th>
                 <th className="hidden px-5 py-3 text-right font-medium sm:table-cell">Expired</th>
+                <th className="hidden px-5 py-3 text-right font-medium md:table-cell">Dates inferred</th>
+                <th className="hidden px-5 py-3 text-right font-medium md:table-cell">Skipped (invalid)</th>
               </tr>
             </thead>
             <tbody>
@@ -224,6 +226,19 @@ export default async function CrawlerPage() {
                   <td className="hidden px-5 py-3 text-right text-muted-foreground sm:table-cell">{fmt(summary?.inserted)}</td>
                   <td className="hidden px-5 py-3 text-right text-muted-foreground sm:table-cell">{fmt(summary?.updated)}</td>
                   <td className="hidden px-5 py-3 text-right text-muted-foreground sm:table-cell">{fmt(summary?.expired)}</td>
+                  <td
+                    className="hidden px-5 py-3 text-right text-muted-foreground md:table-cell"
+                    data-testid={`crawler-bank-dates-inferred-${bank}`}
+                    title={summary?.datesInferred ? `validFrom ${summary.datesInferred.validFrom} · validUntil ${summary.datesInferred.validUntil}` : undefined}
+                  >
+                    {formatDatesInferred(summary)}
+                  </td>
+                  <td
+                    className="hidden px-5 py-3 text-right text-muted-foreground md:table-cell"
+                    data-testid={`crawler-bank-skipped-invalid-${bank}`}
+                  >
+                    {formatSkippedInvalid(summary)}
+                  </td>
                 </tr>
               ))}
             </tbody>

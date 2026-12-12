@@ -2,7 +2,7 @@
  * Spec: specs/features/082-crawler-run-history.md (TC5, TC6)
  */
 import { describe, it, expect } from "vitest";
-import { latestBankResults, indexRunsByGithubId } from "./runStats";
+import { latestBankResults, indexRunsByGithubId, formatDatesInferred, formatSkippedInvalid } from "./runStats";
 
 const LABELS = { commercial_bank: "Commercial Bank", sampath_bank: "Sampath Bank", hnb: "HNB" };
 
@@ -41,5 +41,29 @@ describe("indexRunsByGithubId", () => {
     expect(map.size).toBe(2);
     expect(map.get(1)).toBe(a);
     expect(map.get(2)).toBe(b);
+  });
+});
+
+// Spec 084 AC13 — "Dates inferred" and "Skipped (invalid)" columns
+describe("spec 084 latest-run columns", () => {
+  it("sums validFrom + validUntil inferences and shows skippedInvalid", () => {
+    const summary = {
+      bank: "hnb",
+      status: "success" as const,
+      scraped: 10,
+      datesInferred: { validFrom: 4, validUntil: 3 },
+      skippedInvalid: 2,
+    };
+    expect(formatDatesInferred(summary)).toBe("7");
+    expect(formatSkippedInvalid(summary)).toBe("2");
+    expect(formatSkippedInvalid({ ...summary, skippedInvalid: 0 })).toBe("0");
+  });
+
+  it("shows '—' for runs recorded before spec 084 and for banks absent from the run", () => {
+    const old = { bank: "hnb", status: "success" as const, scraped: 10 };
+    expect(formatDatesInferred(old)).toBe("—");
+    expect(formatSkippedInvalid(old)).toBe("—");
+    expect(formatDatesInferred(undefined)).toBe("—");
+    expect(formatSkippedInvalid(undefined)).toBe("—");
   });
 });

@@ -63,8 +63,90 @@ export function formatValidityPeriod(
   return null;
 }
 
-export function getExpiryInfo(validUntil?: Date | string): { label: string; isExpired: boolean } | null {
-  if (!validUntil) return null;
+const WEEKDAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const WEEKDAY_LONG = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/**
+ * Human-readable weekday rule (spec 084).
+ *   [2] → "Every Tuesday"; [0,6] → "Weekends"; [1..5] → "Weekdays";
+ *   [1,2,3,4] → "Mon–Thu"; [0,5,6] → "Fri–Sun" (runs wrap Sat→Sun);
+ *   [1,3] → "Mon & Wed"; [1,3,5] → "Mon, Wed & Fri".
+ * Returns null for an empty or all-7-days list.
+ */
+export function formatWeekdayRule(days?: number[] | null): string | null {
+  if (!days) return null;
+  const set = [...new Set(days.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))].sort((a, b) => a - b);
+  if (set.length === 0 || set.length === 7) return null;
+  if (set.length === 1) return `Every ${WEEKDAY_LONG[set[0]!]}`;
+  const key = set.join(",");
+  if (key === "0,6") return "Weekends";
+  if (key === "1,2,3,4,5") return "Weekdays";
+
+  // Contiguous runs, treating the week as circular (Sat → Sun).
+  const has = new Set(set);
+  const runs: number[][] = [];
+  const visited = new Set<number>();
+  for (const d of set) {
+    if (visited.has(d) || has.has((d + 6) % 7)) continue; // not a run start
+    const run: number[] = [];
+    let cur = d;
+    while (has.has(cur) && !visited.has(cur)) {
+      run.push(cur);
+      visited.add(cur);
+      cur = (cur + 1) % 7;
+    }
+    runs.push(run);
+  }
+  if (runs.length === 1 && runs[0]!.length >= 3) {
+    const run = runs[0]!;
+    return `${WEEKDAY_SHORT[run[0]!]}–${WEEKDAY_SHORT[run[run.length - 1]!]}`;
+  }
+  const names = set.map((d) => WEEKDAY_SHORT[d]!);
+  return names.length === 2 ? `${names[0]} & ${names[1]}` : `${names.slice(0, -1).join(", ")} & ${names.at(-1)}`;
+}
+
+export interface OfferValidityFields {
+  validFrom?: Date | string | null;
+  validUntil?: Date | string | null;
+  validFromInferred?: boolean;
+  validUntilInferred?: boolean;
+  applicableWeekdays?: number[];
+}
+
+/**
+ * Validity text that respects the spec 084 inferred flags:
+ * an inferred start date is omitted, and an inferred end date (a rolling
+ * crawler heartbeat, not a bank promise) reads "Ongoing".
+ */
+export function formatOfferValidity(offer: OfferValidityFields): string | null {
+  const from = offer.validFromInferred ? null : offer.validFrom;
+  if (offer.validUntilInferred) {
+    const fromText = formatValidityPeriod(from, null);
+    return fromText ? `${fromText} · Ongoing` : "Ongoing";
+  }
+  return formatValidityPeriod(from, offer.validUntil);
+}
+
+/**
+ * Weekday rule combined with the validity text, e.g.
+ * "Every Tuesday · until 31 Oct 2026", "Weekends · 1 – 21 Aug 2026".
+ * Null when the offer has no weekday rule.
+ */
+export function formatWeekdayValidity(offer: OfferValidityFields): string | null {
+  const rule = formatWeekdayRule(offer.applicableWeekdays);
+  if (!rule) return null;
+  const validity = formatOfferValidity(offer);
+  if (!validity) return rule;
+  const lowered = /^(Until|From) /.test(validity) ? validity[0]!.toLowerCase() + validity.slice(1) : validity;
+  return `${rule} · ${lowered}`;
+}
+
+/** Expiry badge info; null for an inferred validUntil (no "Expires soon" for a heartbeat date). */
+export function getExpiryInfo(
+  validUntil?: Date | string,
+  validUntilInferred?: boolean,
+): { label: string; isExpired: boolean } | null {
+  if (!validUntil || validUntilInferred) return null;
   const date = validUntil instanceof Date ? validUntil : new Date(validUntil);
   if (isNaN(date.getTime())) return null;
   const now = new Date();
