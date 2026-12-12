@@ -26,6 +26,8 @@ const MOCK_OFFER: Offer = {
   isExpired: false,
   sourceUrl: "https://www.hnb.lk/offers/pizza-hut",
   scrapedAt: new Date("2026-01-01"),
+  validFrom: new Date(2026, 0, 1),
+  validUntil: new Date(2030, 11, 31),
 };
 
 describe("OfferGrid", () => {

@@ -237,3 +237,9 @@ this section previously listed:
   `embedding` is a natural follow-up once that model choice is made — the Vector
   Search index work in Architecture Decision #3 depends on
   it and is out of scope for this PR either way
+
+## Update — spec 084
+`resolveApplicableDates` moved from `crawler/enrichment/` to `crawler/utils/resolveApplicableDates.ts`
+and is shared with the crawler's deterministic date normalisation (`crawler/utils/normalizeOfferDates.ts`).
+It now uses `parseWeekdayRule` (ranges, exclusions, abbreviation guard) and UTC calendar-day arithmetic.
+`enrichOffer.ts` imports it from the new location; its behaviour for the cases above is unchanged.

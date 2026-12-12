@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import type { Offer } from "../../../specs/data/offer.schema";
 import { BANK_METADATA } from "../../../specs/data/offer.schema";
-import { CATEGORY_LABELS, getBadgeLabel, getExpiryInfo, formatValidityPeriod } from "./offer-card-shared";
+import { CATEGORY_LABELS, getBadgeLabel, getExpiryInfo, formatOfferValidity, formatWeekdayValidity } from "./offer-card-shared";
 import { OfferImage } from "./OfferImage";
 import { DiscountDisplay } from "./DiscountDisplay";
 import { Card, CardContent } from "@/components/ui/card";
@@ -19,7 +19,9 @@ interface Props {
 
 export function OfferCardCompact({ offer }: Props) {
   const bankMeta = BANK_METADATA[offer.bank];
-  const expiry = getExpiryInfo(offer.validUntil);
+  const expiry = getExpiryInfo(offer.validUntil, offer.validUntilInferred);
+  const weekdayValidity = formatWeekdayValidity(offer);
+  const validity = formatOfferValidity(offer);
   const badgeLabel = getBadgeLabel(offer.offerType, offer.discountPercentage);
   const [descExpanded, setDescExpanded] = useState(false);
 
@@ -123,10 +125,16 @@ export function OfferCardCompact({ offer }: Props) {
             />
 
             {/* Validity period */}
-            {formatValidityPeriod(offer.validFrom, offer.validUntil) && (
-              <p className="mb-2 text-[10px] text-muted-foreground" data-testid="offer-expiry">
-                {formatValidityPeriod(offer.validFrom, offer.validUntil)}
+            {weekdayValidity ? (
+              <p className="mb-2 text-[10px] text-muted-foreground" data-testid="offer-weekday-rule">
+                {weekdayValidity}
               </p>
+            ) : (
+              validity && (
+                <p className="mb-2 text-[10px] text-muted-foreground" data-testid="offer-expiry">
+                  {validity}
+                </p>
+              )
             )}
 
             {/* Bank + category */}

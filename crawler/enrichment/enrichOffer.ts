@@ -11,7 +11,7 @@ import { ApiError } from "@google/genai";
 import { fetchHtml } from "../utils/http";
 import { generateSemanticSummary } from "./semanticSummary";
 import { findImageUrls, extractTextFromImages } from "./extractConditionsFromImages";
-import { resolveApplicableDates } from "./resolveApplicableDates";
+import { resolveApplicableDates } from "../utils/resolveApplicableDates";
 
 const ENRICHMENT_TIMEOUT_MS = 30_000;
 

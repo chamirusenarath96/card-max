@@ -11,6 +11,11 @@ export interface RunSummary {
   expired?: number;
   error?: string;
   durationMs?: number;
+  /** Spec 084 date normalisation counts (absent on runs recorded before it). */
+  datesInferred?: { validFrom: number; validUntil: number };
+  datesFromText?: number;
+  skippedInvalid?: number;
+  weekdayRules?: number;
 }
 
 export const EXPECTED_BANKS = [

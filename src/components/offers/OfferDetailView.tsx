@@ -1,8 +1,8 @@
 import Link from "next/link";
-import { ArrowLeft, ExternalLink } from "lucide-react";
+import { ArrowLeft, CalendarDays, ExternalLink } from "lucide-react";
 import type { Offer } from "../../../specs/data/offer.schema";
 import { BANK_METADATA } from "../../../specs/data/offer.schema";
-import { CATEGORY_LABELS, getBadgeLabel, formatValidityPeriod } from "../cards/offer-card-shared";
+import { CATEGORY_LABELS, getBadgeLabel, formatOfferValidity, formatWeekdayRule } from "../cards/offer-card-shared";
 import { OfferImage } from "../cards/OfferImage";
 import { OfferCard } from "../cards/OfferCard";
 import { Card, CardContent } from "@/components/ui/card";
@@ -14,22 +14,19 @@ interface Props {
 }
 
 /**
- * "No expiry date" is shown whenever validUntil is missing, even if validFrom
- * is present — an open-ended offer still needs an explicit "no expiry" signal
- * rather than only showing its start date.
+ * Detail-page validity (spec 084): every stored offer has both dates, so the
+ * old "No expiry date" branch is gone. An inferred end date reads "Ongoing";
+ * the "No expiry date" fallback only remains for unparseable legacy data.
  */
-function formatDetailValidity(validFrom?: string | Date, validUntil?: string | Date): string {
-  if (validUntil) {
-    return formatValidityPeriod(validFrom, validUntil) ?? "No expiry date";
-  }
-  const fromOnly = formatValidityPeriod(validFrom, undefined);
-  return fromOnly ? `${fromOnly} · No expiry date` : "No expiry date";
+function formatDetailValidity(offer: Offer): string {
+  return formatOfferValidity(offer) ?? "No expiry date";
 }
 
 export function OfferDetailView({ offer, similarOffers }: Props) {
   const bankMeta = BANK_METADATA[offer.bank];
   const badgeLabel = getBadgeLabel(offer.offerType, offer.discountPercentage);
-  const validity = formatDetailValidity(offer.validFrom, offer.validUntil);
+  const validity = formatDetailValidity(offer);
+  const weekdayRule = formatWeekdayRule(offer.applicableWeekdays);
 
   return (
     <div data-testid="offer-detail" className="mx-auto max-w-screen-lg px-6 py-10">
@@ -83,6 +80,13 @@ export function OfferDetailView({ offer, similarOffers }: Props) {
             <p data-testid="offer-detail-validity" className="text-sm text-muted-foreground">
               {validity}
             </p>
+
+            {weekdayRule && (
+              <p data-testid="offer-detail-weekday-rule" className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                <CalendarDays className="size-3.5" aria-hidden />
+                {weekdayRule}
+              </p>
+            )}
 
             <div className="flex flex-wrap items-center gap-2">
               <Badge

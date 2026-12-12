@@ -91,9 +91,20 @@ export const OfferSchema = z.object({
   merchant: z.string().min(1).max(200),
   merchantLogoUrl: z.string().url().optional(),
 
-  // Validity
-  validFrom: z.coerce.date().optional(),
-  validUntil: z.coerce.date().optional(),
+  /**
+   * Validity (spec 084 — both required on every stored offer). A calendar day
+   * D is stored as UTC midnight; validUntil is inclusive. When the bank gives
+   * no date, the crawler's fallback rule fills it (first-seen date /
+   * scrapedAt + 7 days, rolling) and sets the matching `…Inferred` flag.
+   */
+  validFrom: z.coerce.date(),
+  validUntil: z.coerce.date(),
+  /** true when validFrom came from the fallback rule (first-seen), not from the bank */
+  validFromInferred: z.boolean().optional(),
+  /** true when validUntil came from the fallback rule (rolling scrapedAt + 7 days), not from the bank */
+  validUntilInferred: z.boolean().optional(),
+  /** Weekdays the offer is redeemable on, 0 = Sunday … 6 = Saturday; absent = every day */
+  applicableWeekdays: z.array(z.number().int().min(0).max(6)).min(1).max(6).optional(),
   isExpired: z.boolean().default(false),
 
   // Source
@@ -107,13 +118,16 @@ export const OfferSchema = z.object({
    * semanticSummary  – cleaned text used as the embedding/search input
    * embedding        – vector representation (dimension depends on chosen model)
    * applicableDates  – resolved ISO date strings within [validFrom, validUntil]
-   *                     on which the offer is actually redeemable
+   *                     on which the offer is actually redeemable. Sorted,
+   *                     deduped "YYYY-MM-DD" (UTC calendar days); written by
+   *                     the crawler's date normalisation (spec 084) and by
+   *                     enrichment (spec 044)
    * enrichmentStatus – tracks which offers still need (re-)processing without
    *                     blocking the main crawler upsert path
    */
   semanticSummary: z.string().optional(),
   embedding: z.array(z.number()).optional(),
-  applicableDates: z.array(z.string()).optional(),
+  applicableDates: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).optional(),
   enrichmentStatus: z.enum(["pending", "done", "failed"]).optional(),
 
   // Meta
@@ -137,6 +151,18 @@ export const OfferInputSchema = OfferSchema.omit({
 });
 
 export type OfferInput = z.infer<typeof OfferInputSchema>;
+
+/**
+ * What scrapers return before date normalisation (spec 084): identical to
+ * OfferInput except that the bank may not provide validity dates.
+ * `crawler/utils/normalizeOfferDates.ts` turns these into OfferInput.
+ */
+export const ScrapedOfferSchema = OfferInputSchema.extend({
+  validFrom: z.coerce.date().optional(),
+  validUntil: z.coerce.date().optional(),
+});
+
+export type ScrapedOffer = z.infer<typeof ScrapedOfferSchema>;
 
 /**
  * Schema for API query params on GET /api/offers

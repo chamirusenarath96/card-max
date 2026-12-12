@@ -394,7 +394,9 @@ crawler/run.ts
      │                              (all run in parallel)
      │
      ├── For each settled result:
-     │     ├── SUCCESS → upsertOffers(offers) + expireStaleOffers(bank, offers)
+     │     ├── SUCCESS → normalizeOfferDates(offers)   ← spec 084: fill/flag dates,
+     │     │               │                              weekday rules → applicableDates
+     │     │               └→ upsertOffers(accepted) + expireStaleOffers(bank, offers)
      │     └── FAILURE → log error, mark hasError=true
      │
      ├── disconnectDb()
@@ -555,8 +557,15 @@ interface Offer {
   merchant: string;
   merchantLogoUrl?: string;   // scraped URL → Google favicons → category icon fallback
 
-  validFrom?: Date;
-  validUntil?: Date;
+  // Required since spec 084. A calendar day is stored as UTC midnight; validUntil
+  // is inclusive. When the bank gives no date the crawler's fallback rule fills it:
+  // validFrom = first-seen date, validUntil = scrapedAt + 7 days (rolled forward on
+  // every crawl that still lists the offer; the UI shows "Ongoing").
+  validFrom: Date;
+  validUntil: Date;
+  validFromInferred?: boolean;  // validFrom came from the fallback rule
+  validUntilInferred?: boolean; // validUntil came from the fallback rule
+  applicableWeekdays?: number[]; // 0 = Sun … 6 = Sat, detected from the offer text; absent = every day
   isExpired: boolean;
 
   sourceUrl: string;
@@ -566,7 +575,9 @@ interface Offer {
   // by the Offer Enrichment workflow (Gemini), never blocks the crawler upsert
   semanticSummary?: string;     // cleaned text used as the search input
   embedding?: number[];         // reserved for future vector search — not yet populated
-  applicableDates?: string[];   // resolved ISO dates within [validFrom, validUntil]
+  applicableDates?: string[];   // "YYYY-MM-DD" days within [validFrom, validUntil] the offer is
+                                // redeemable on — written by the crawler for weekday rules (spec 084)
+                                // and by enrichment; drives the weekday-aware activeOn/activeFrom/activeTo filters
   enrichmentStatus?: "pending" | "done" | "failed";
 
   createdAt: Date;
@@ -714,6 +725,7 @@ src/
   - `validFrom` only → "From 1 Jan 2026"
   - `validUntil` only → "Until 31 Mar 2026"
   - Neither → field hidden
+  - Spec 084: an inferred `validFrom` is omitted, an inferred `validUntil` reads "Ongoing" (no "Expires soon" badge), and offers with `applicableWeekdays` show the rule instead, e.g. "Every Tuesday · until 31 Oct 2026" (`data-testid="offer-weekday-rule"`; `offer-detail-weekday-rule` on the detail page)
 
 **Brand & favicon:**
 - `Logo.tsx` — single inline SVG component with two variants: `horizontal` (wordmark + slogan, used in header/footer/sidebar) and `stacked` (icon + wordmark stacked, used on the login page). Uses `currentColor` so it automatically adapts to light and dark themes without separate assets.
@@ -1553,6 +1565,8 @@ sequenceDiagram
 - [ ] **AI agent-based search in the web app ([#190](https://github.com/chamirusenarath96/card-max/issues/190))** — *after #188*. A conversational agent that takes several steps to answer a request (clarifying questions, multiple searches, bank/date/discount filters, comparing offers across a user's cards) using #188's retrieval and the existing `/api/offers` filters as tools. Every answer cites real, non-expired offers shown as offer cards; rate- and step-limited; falls back to normal search
 
 #### ✅ Recently completed
+
+- [x] **Applicable dates + strict date policy (spec 084, [#197](https://github.com/chamirusenarath96/card-max/issues/197))** — deterministic `normalizeOfferDates` step in the crawler (text date ranges, weekday rules incl. ranges/exclusions → `applicableDates`, no LLM); `validFrom`/`validUntil` required on every offer with an inferred fallback (first-seen / rolling +7 days, "Ongoing" in the UI); weekday-aware `activeOn`/`activeFrom`/`activeTo` and similar-offer filters; per-bank "Dates inferred" / "Skipped (invalid)" on `/admin/crawler`; backfill migration `scripts/migrate-084-offer-dates.ts`
 
 - [x] **Daily crawler pipeline (spec 002)** — 4-bank scraper suite (ComBank, Sampath, HNB, NTB), upsert/expire DB logic, GitHub Actions cron at 2:00 AM Colombo; 29 unit tests covering all ACs
 - [x] **Offer listing page (spec 001)** — responsive grid with bank/category filtering, loading skeleton, empty state, pagination, expiry badges; all spec ACs verified with unit + E2E tests

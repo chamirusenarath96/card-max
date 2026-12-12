@@ -58,8 +58,12 @@ const OfferSchema = new Schema<Offer>(
     },
     merchant: { type: String, required: true },
     merchantLogoUrl: { type: String },
-    validFrom: { type: Date },
-    validUntil: { type: Date },
+    // Required since spec 084 — the crawler's fallback rule fills missing dates.
+    validFrom: { type: Date, required: true },
+    validUntil: { type: Date, required: true },
+    validFromInferred: { type: Boolean },
+    validUntilInferred: { type: Boolean },
+    applicableWeekdays: { type: [Number], default: undefined },
     isExpired: { type: Boolean, default: false },
     sourceUrl: { type: String, required: true },
     scrapedAt: { type: Date, required: true, default: Date.now },
@@ -67,7 +71,7 @@ const OfferSchema = new Schema<Offer>(
     // AI-assisted enrichment (spec 044) — all optional, degrade to undefined
     semanticSummary: { type: String },
     embedding: { type: [Number] },
-    applicableDates: { type: [String] },
+    applicableDates: { type: [String], default: undefined },
     enrichmentStatus: { type: String, enum: ["pending", "done", "failed"] },
   },
   {

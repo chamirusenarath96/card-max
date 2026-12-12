@@ -4,7 +4,7 @@
  * Spec: specs/features/062-sampath-api-empty-response-fix.md
  * Spec: specs/features/080-sampath-locale-header.md
  */
-import { OfferInputSchema, type OfferInput } from "../../specs/data/offer.schema";
+import { ScrapedOfferSchema, type ScrapedOffer } from "../../specs/data/offer.schema";
 import { fetchJson } from "../utils/http";
 import { parseDiscount } from "../utils/parseDiscount";
 import { htmlToStructuredText } from "../utils/htmlText";
@@ -16,7 +16,7 @@ const SOURCE_URL = "https://www.sampath.lk/sampath-cards/credit-card-offer";
 const DETAIL_BASE = "https://www.sampath.lk/sampath-cards/credit-card-offer";
 // Spec 080: without `locale` the API returns `data: []` for every request.
 const EXTRA_HEADERS = { Referer: SOURCE_URL, locale: "en", platform: "web" };
-const CATEGORY_MAP: Record<string, OfferInput["category"]> = {
+const CATEGORY_MAP: Record<string, ScrapedOffer["category"]> = {
   dining: "dining", food: "dining", restaurant: "dining", "food & beverage": "dining",
   shopping: "shopping", fashion: "shopping", retail: "shopping", electronics_and_furniture: "shopping",
   travel: "travel", hotel: "travel", hotels: "travel", leisure: "travel", travel_and_leisure: "travel",
@@ -31,9 +31,9 @@ interface SampathCardEntry { title?: string; description?: string; icon_url?: st
 interface SampathPromotion { id?: number; enable?: boolean; company_name?: string; short_discount?: string; description?: string; category?: string; expire_on?: number; display_on?: number; image_url?: string; cards_new?: SampathCardEntry[]; }
 function buildDetailUrl(id: number | undefined): string | undefined { if (!id || isNaN(id)) return undefined; return `${DETAIL_BASE}/${id}`; }
 type SampathApiResponse = SampathPromotion[] | { data: SampathPromotion[] } | Record<string, unknown>;
-export async function scrape(): Promise<OfferInput[]> {
+export async function scrape(): Promise<ScrapedOffer[]> {
   console.log("[sampath] Starting scrape…");
-  const offers: OfferInput[] = [];
+  const offers: ScrapedOffer[] = [];
   try {
     let raw: SampathApiResponse | undefined;
     let fetchError: Error | undefined;
@@ -82,7 +82,7 @@ export async function scrape(): Promise<OfferInput[]> {
       const name = item.company_name?.trim() ?? "";
       if (JUNK_NAME_PATTERNS.some((re) => re.test(name))) { skipped++; continue; }
       const mapped = mapPromotion(item);
-      const result = OfferInputSchema.safeParse(mapped);
+      const result = ScrapedOfferSchema.safeParse(mapped);
       if (result.success) offers.push(result.data);
       else console.warn(`[sampath] Offer "${name}" failed validation:`, result.error.flatten());
     }
@@ -104,7 +104,7 @@ function parseTimestamp(val: number | string | undefined | null): Date | undefin
   const d = new Date(val as string | number);
   return isNaN(d.getTime()) ? undefined : d;
 }
-function mapPromotion(item: SampathPromotion): Partial<OfferInput> {
+function mapPromotion(item: SampathPromotion): Partial<ScrapedOffer> {
   const merchant = item.company_name ? cleanText(item.company_name) : "Various";
   const discountText = item.short_discount ? cleanText(item.short_discount) : undefined;
   const category = mapCategory(item.category ?? "");
@@ -127,7 +127,7 @@ function buildDescription(item: SampathPromotion): string | undefined {
   if (item.description) { const structured = htmlToStructuredText(item.description); if (structured) return truncateDescription(structured); }
   return undefined;
 }
-function mapCategory(raw: string): OfferInput["category"] {
+function mapCategory(raw: string): ScrapedOffer["category"] {
   const lower = raw.toLowerCase().trim().replace(/\s+/g, "_");
   if (CATEGORY_MAP[lower]) return CATEGORY_MAP[lower];
   const withoutSeparators = lower.replace(/[_\s]/g, "");
@@ -135,7 +135,7 @@ function mapCategory(raw: string): OfferInput["category"] {
   for (const [key, val] of Object.entries(CATEGORY_MAP)) if (lower.includes(key.replace(/[_\s]/g, ""))) return val;
   return detectCategoryFromText(raw);
 }
-function detectCategoryFromText(text: string): OfferInput["category"] {
+function detectCategoryFromText(text: string): ScrapedOffer["category"] {
   const lower = text.toLowerCase();
   if (/dining|restaurant|food|pizza|burger|cafe/.test(lower)) return "dining";
   if (/shopping|retail|fashion|cloth|electronics|furniture/.test(lower)) return "shopping";

@@ -19,10 +19,11 @@ import * as ntb from "./scrapers/ntb";
 import * as amex from "./scrapers/amex";
 import * as peoples_bank from "./scrapers/peoples_bank";
 import * as boc from "./scrapers/boc";
-import type { OfferInput, Bank } from "../specs/data/offer.schema";
+import { normalizeOfferDates } from "./utils/normalizeOfferDates";
+import type { ScrapedOffer, Bank } from "../specs/data/offer.schema";
 
 interface ScraperModule {
-  scrape: () => Promise<OfferInput[]>;
+  scrape: () => Promise<ScrapedOffer[]>;
 }
 
 interface ScraperConfig {
@@ -60,8 +61,16 @@ async function main(): Promise<void> {
       const start = Date.now();
       try {
         const offers = await module.scrape();
-        const { inserted, updated } = await upsertOffers(offers);
+        // Spec 084: fill/flag dates and expand weekday rules before storing (no LLM).
+        const { accepted, stats } = normalizeOfferDates(offers, { now: startedAt });
+        console.log(
+          `[${name}] dates: inferredFrom=${stats.datesInferred.validFrom} inferredUntil=${stats.datesInferred.validUntil} ` +
+            `fromText=${stats.datesFromText} weekdayRules=${stats.weekdayRules} skippedInvalid=${stats.skippedInvalid}`
+        );
+        const { inserted, updated } = await upsertOffers(accepted);
         let expired = 0;
+        // Expiry and zero-offer detection use the full scraped list, so offers
+        // skipped as invalid never cause mass expiry (spec 084 AC15).
         if (offers.length > 0) {
           expired = await expireStaleOffers(name, offers);
         } else {
@@ -77,6 +86,10 @@ async function main(): Promise<void> {
           updated,
           expired,
           durationMs,
+          datesInferred: stats.datesInferred,
+          datesFromText: stats.datesFromText,
+          skippedInvalid: stats.skippedInvalid,
+          weekdayRules: stats.weekdayRules,
         };
         if (offers.length === 0 && (previousActiveCounts[name] ?? 0) > 0) {
           console.warn(`[run] ${name} scraped 0 offers but had ${previousActiveCounts[name]} active before, will be reported as zero_offers`);
