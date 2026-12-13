@@ -155,6 +155,53 @@ const HEADING_HTML = `
 `;
 
 /**
+ * Page with no real offer-card/promotion-card markup, so parsing falls through
+ * to the last-resort heading scan — and the only headings present are the
+ * site's own corporate-section navigation menu (issue #232). These must NOT
+ * be ingested as fake offers.
+ */
+const NAV_ONLY_HEADING_HTML = `
+<!DOCTYPE html><html><body>
+  <header>
+    <nav>
+      <h3>Personal Digital Banking</h3>
+      <h3>Merchant & Payments</h3>
+      <h4>Cards</h4>
+    </nav>
+  </header>
+  <main>
+    <h3>Treasury Information</h3>
+    <h3>Primary Dealer Unit</h3>
+    <h4>Investment Banking Unit</h4>
+    <h4>Foreign Exchange</h4>
+    <h4>Foreign Currency</h4>
+    <h3>Overseas Customer Services</h3>
+    <h3>Support & Security</h3>
+    <h3>Digital Wallet</h3>
+    <h4>Business Digital Banking</h4>
+  </main>
+  <footer>
+    <h4>About Us</h4>
+  </footer>
+</body></html>
+`;
+
+/**
+ * A genuine offer heading mixed in alongside nav-menu headings, to confirm the
+ * fallback still surfaces the real offer while dropping the boilerplate ones.
+ */
+const NAV_PLUS_REAL_OFFER_HEADING_HTML = `
+<!DOCTYPE html><html><body>
+  <header><h3>Treasury Information</h3></header>
+  <main>
+    <h3>Buy 1 Get 1 Free at Barista Coffee</h3>
+    <p>Complimentary coffee for People's Bank cardholders. Valid till 31 March 2026.</p>
+    <h3>Foreign Exchange</h3>
+  </main>
+</body></html>
+`;
+
+/**
  * Current offer-card structure with a trailing "...See more" UI-chrome fragment
  * baked into the .merchant-name span text, matching the live peoplesbank.lk markup
  * (spec 050 / issue #90).
@@ -396,6 +443,65 @@ describe("peoples_bank scraper", () => {
 
     expect(offers.length).toBeGreaterThan(0);
     expect(offers[0]?.bank).toBe("peoples_bank");
+  });
+
+  // issue #232 — site-navigation headings were being ingested as fake offers
+  describe("filters out site-navigation headings in the heading fallback (issue #232)", () => {
+    it("returns zero offers when the page has only nav/menu headings, no real offers", async () => {
+      vi.mocked(fetchHtml).mockResolvedValue(NAV_ONLY_HEADING_HTML);
+
+      const offers = await scrape();
+
+      expect(offers).toHaveLength(0);
+    });
+
+    it("does not produce offers for any known nav-section name", async () => {
+      vi.mocked(fetchHtml).mockResolvedValue(NAV_ONLY_HEADING_HTML);
+
+      const offers = await scrape();
+
+      const junkNames = [
+        "treasury information",
+        "primary dealer unit",
+        "investment banking unit",
+        "foreign exchange",
+        "foreign currency",
+        "overseas customer services",
+        "support & security",
+        "digital wallet",
+        "business digital banking",
+        "personal digital banking",
+        "merchant & payments",
+        "cards",
+        "about us",
+      ];
+      for (const offer of offers) {
+        expect(junkNames).not.toContain(offer.merchant.toLowerCase());
+        expect(junkNames).not.toContain(offer.title.toLowerCase());
+      }
+    });
+
+    it("still surfaces a real offer when nav headings appear on the same page", async () => {
+      vi.mocked(fetchHtml).mockResolvedValueOnce(NAV_PLUS_REAL_OFFER_HEADING_HTML);
+      vi.mocked(fetchHtml).mockResolvedValue(NO_PROMOTIONS_HTML);
+
+      const offers = await scrape();
+
+      expect(offers.length).toBe(1);
+      expect(offers[0]?.title).toContain("Barista Coffee");
+    });
+
+    it("drops a heading with no discount, description, or validity signal even if not in the denylist", async () => {
+      vi.mocked(fetchHtml).mockResolvedValue(`
+        <!DOCTYPE html><html><body>
+          <main><h3>Some Unlisted Corporate Section</h3></main>
+        </body></html>
+      `);
+
+      const offers = await scrape();
+
+      expect(offers).toHaveLength(0);
+    });
   });
 
   it("deduplicates same offer seen across multiple category pages", async () => {
