@@ -146,8 +146,11 @@ UPSTASH_REDIS_REST_URL=https://your-db.upstash.io
 UPSTASH_REDIS_REST_TOKEN=AXXXXXXXxxxxxxxx
 ```
 
-Both are required in production. In local dev, omit them to skip rate limiting
-(graceful degradation catches the missing env error).
+Both are required in production. In local dev, omit them to skip rate limiting.
+When either is missing the middleware builds no limiters at all and never calls
+Upstash — the Upstash client retries with backoff for ~4 s before failing, so
+relying on the fail-open `catch` added ~4 s to every `/api/offers` request in
+local dev and in the CI E2E job (found while landing spec 084, PR #224).
 
 ### Upstash Free Tier
 - 10,000 commands/day — each rate limit check = 2 commands (GET + INCR)

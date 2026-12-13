@@ -3,23 +3,33 @@ import { auth } from "../auth";
 import { Ratelimit } from "@upstash/ratelimit";
 import { Redis } from "@upstash/redis";
 
-const redis = new Redis({
-  url: process.env.UPSTASH_REDIS_REST_URL!,
-  token: process.env.UPSTASH_REDIS_REST_TOKEN!,
-});
+/**
+ * Rate limiting is only enabled when both Upstash env vars are set (spec 015:
+ * "omit them to skip rate limiting"). Without them the Upstash client does not
+ * throw immediately — it retries with backoff for ~4 s before failing — which
+ * added ~4 s to every /api/offers call in local dev and in the CI E2E job.
+ */
+function buildLimiters(): Record<string, Ratelimit> {
+  const url = process.env.UPSTASH_REDIS_REST_URL;
+  const token = process.env.UPSTASH_REDIS_REST_TOKEN;
+  if (!url || !token) return {};
 
-const limiters: Record<string, Ratelimit> = {
-  "/api/offers": new Ratelimit({
-    redis,
-    limiter: Ratelimit.slidingWindow(60, "60 s"),
-    prefix: "rl:offers",
-  }),
-  "/api/search": new Ratelimit({
-    redis,
-    limiter: Ratelimit.slidingWindow(20, "60 s"),
-    prefix: "rl:search",
-  }),
-};
+  const redis = new Redis({ url, token });
+  return {
+    "/api/offers": new Ratelimit({
+      redis,
+      limiter: Ratelimit.slidingWindow(60, "60 s"),
+      prefix: "rl:offers",
+    }),
+    "/api/search": new Ratelimit({
+      redis,
+      limiter: Ratelimit.slidingWindow(20, "60 s"),
+      prefix: "rl:search",
+    }),
+  };
+}
+
+const limiters = buildLimiters();
 
 export default auth(async (request: NextRequest & { auth: unknown }) => {
   const path = request.nextUrl.pathname;
