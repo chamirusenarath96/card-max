@@ -7,7 +7,7 @@
 - [x] Spec reviewed (approved on #197)
 - [x] Implementation started
 - [x] Tests written
-- [ ] Done (set once the PR is merged with CI green)
+- [x] Done (merged in #224 with CI green)
 
 ## Purpose
 Two date problems make "valid today" wrong:
