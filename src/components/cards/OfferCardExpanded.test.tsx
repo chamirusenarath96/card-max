@@ -20,6 +20,8 @@ const BASE_OFFER: Offer = {
   isExpired: false,
   sourceUrl: "https://www.hnb.lk/promotions/1",
   scrapedAt: new Date("2026-01-01"),
+  validFrom: new Date(2026, 0, 1),
+  validUntil: new Date(2030, 11, 31),
 };
 
 const STRUCTURED =

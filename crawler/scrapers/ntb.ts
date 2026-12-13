@@ -13,7 +13,7 @@
  * challenge JS polls the network continuously, causing "networkidle" to time out.
  * After "load" we wait 3 s for the challenge redirect to complete.
  */
-import { OfferInputSchema, type OfferInput } from "../../specs/data/offer.schema";
+import { ScrapedOfferSchema, type ScrapedOffer } from "../../specs/data/offer.schema";
 import { parseDiscount } from "../utils/parseDiscount";
 import { truncateDescription } from "../utils/truncate";
 import { fetchHtmlSessioned, sleep } from "../utils/http";
@@ -35,7 +35,7 @@ const REQUEST_LABELS = {
   CAMPAIGN: "CAMPAIGN",
 } as const;
 
-export async function scrape(): Promise<OfferInput[]> {
+export async function scrape(): Promise<ScrapedOffer[]> {
   console.log("[ntb] Starting scrape...");
 
   // Step 1: Try plain HTTP first (works from residential IPs)
@@ -55,7 +55,7 @@ export async function scrape(): Promise<OfferInput[]> {
 /**
  * Returns the list of offers scraped via plain HTTP, or null if Incapsula blocks.
  */
-async function scrapeViaHttp(): Promise<OfferInput[] | null> {
+async function scrapeViaHttp(): Promise<ScrapedOffer[] | null> {
   const cookieJar = new Map<string, string>();
 
   try {
@@ -115,7 +115,7 @@ async function scrapeViaHttp(): Promise<OfferInput[] | null> {
 
     if (campaignLinks.length === 0) return null;
 
-    const allOffers: OfferInput[] = [];
+    const allOffers: ScrapedOffer[] = [];
 
     for (const url of campaignLinks) {
       await sleep(400);
@@ -179,10 +179,10 @@ async function scrapeViaHttp(): Promise<OfferInput[] | null> {
 
 // â”€â”€ Crawlee Playwright path â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-async function scrapeWithCrawlee(): Promise<OfferInput[]> {
+async function scrapeWithCrawlee(): Promise<ScrapedOffer[]> {
   process.env.CRAWLEE_STORAGE_DIR = "/tmp/crawlee-ntb";
 
-  const allOffers: OfferInput[] = [];
+  const allOffers: ScrapedOffer[] = [];
 
   try {
     const { PlaywrightCrawler, log } = await import("crawlee");
@@ -298,7 +298,7 @@ async function scrapeWithCrawlee(): Promise<OfferInput[]> {
 function pushValidOffers(
   rows: OfferRow[],
   sourceUrl: string,
-  out: OfferInput[],
+  out: ScrapedOffer[],
   pageImageUrl?: string,
 ): void {
   for (const row of rows) {
@@ -309,7 +309,7 @@ function pushValidOffers(
     const category = detectCategory(row.merchant, row.offerText);
     const title = row.offerText ? row.offerText.substring(0, 80) : row.merchant;
 
-    const raw: Partial<OfferInput> = {
+    const raw: Partial<ScrapedOffer> = {
       bank: "nations_trust_bank",
       bankDisplayName: "Nations Trust Bank",
       title,
@@ -324,7 +324,7 @@ function pushValidOffers(
       scrapedAt: new Date(),
     };
 
-    const result = OfferInputSchema.safeParse(raw);
+    const result = ScrapedOfferSchema.safeParse(raw);
     if (result.success) {
       out.push(result.data);
     } else {
@@ -385,8 +385,8 @@ function isBlockPage(html: string): boolean {
 }
 
 /** Parse offers from the listing page's `promo-box` cards (spec 079). */
-function parsePromoCards(html: string): OfferInput[] {
-  const offers: OfferInput[] = [];
+function parsePromoCards(html: string): ScrapedOffer[] {
+  const offers: ScrapedOffer[] = [];
   const seen = new Set<string>();
   const chunks = html.split(/class=["']promo-box["']/i).slice(1);
 
@@ -404,7 +404,7 @@ function parsePromoCards(html: string): OfferInput[] {
     seen.add(sourceUrl);
 
     const { validFrom, validUntil } = extractDates(validity);
-    const raw: Partial<OfferInput> = {
+    const raw: Partial<ScrapedOffer> = {
       bank: "nations_trust_bank",
       bankDisplayName: "Nations Trust Bank",
       title: (offerText || merchant).substring(0, 80),
@@ -419,7 +419,7 @@ function parsePromoCards(html: string): OfferInput[] {
       scrapedAt: new Date(),
     };
 
-    const result = OfferInputSchema.safeParse(raw);
+    const result = ScrapedOfferSchema.safeParse(raw);
     if (result.success) offers.push(result.data);
     else console.warn("[ntb] Promo card failed validation:", result.error.flatten());
   }
@@ -519,7 +519,7 @@ function buildDate(day: string, month: string, year: string): Date | undefined {
   return isNaN(d.getTime()) ? undefined : d;
 }
 
-function detectCategory(merchant: string, offerText: string): OfferInput["category"] {
+function detectCategory(merchant: string, offerText: string): ScrapedOffer["category"] {
   const text = `${merchant} ${offerText}`.toLowerCase();
   if (/dining|restaurant|food|pizza|burger|cafe/.test(text)) return "dining";
   if (/hotel|resort|accommodation|stay|lodge|lodging/.test(text)) return "travel";

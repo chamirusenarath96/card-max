@@ -35,7 +35,7 @@ vi.mock("mongoose", () => ({
   },
 }));
 
-import { upsertOffers, expireStaleOffers, getActiveOfferCountsByBank, buildCrawlerRunRecord, saveCrawlerRun } from "./db";
+import { upsertOffers, expireStaleOffers, getActiveOfferCountsByBank, buildCrawlerRunRecord, saveCrawlerRun, buildOfferUpdate } from "./db";
 
 const MOCK_OFFER: OfferInput = {
   bank: "sampath_bank",
@@ -48,6 +48,8 @@ const MOCK_OFFER: OfferInput = {
   discountLabel: "15% off",
   sourceUrl: "https://www.sampath.lk/sampath-cards/credit-card-offer",
   scrapedAt: new Date("2026-04-18"),
+  validFrom: new Date("2026-04-01"),
+  validUntil: new Date("2026-04-30"),
 };
 
 describe("upsertOffers", () => {
@@ -171,8 +173,8 @@ describe("upsertOffers", () => {
           description: undefined,
           merchant: MOCK_OFFER.merchant,
           category: MOCK_OFFER.category,
-          validFrom: undefined,
-          validUntil: undefined,
+          validFrom: MOCK_OFFER.validFrom,
+          validUntil: MOCK_OFFER.validUntil,
         }),
     });
     mockFindOneAndUpdate.mockResolvedValue({ createdAt: new Date("2026-01-01"), updatedAt: new Date() });
@@ -285,7 +287,7 @@ describe("crawler run history (spec 082)", () => {
     });
     expect(rec.githubRunId).toBe(40294448079);
     expect(rec.githubRunNumber).toBe(214);
-    expect(rec.totals).toEqual({ scraped: 151, inserted: 5, updated: 146, expired: 2, errors: 1 });
+    expect(rec.totals).toMatchObject({ scraped: 151, inserted: 5, updated: 146, expired: 2, errors: 1 });
     expect(rec.summaries).toHaveLength(3);
     expect(rec.failures).toEqual(failures);
   });
@@ -311,5 +313,102 @@ describe("crawler run history (spec 082)", () => {
     await expect(saveCrawlerRun({ startedAt, finishedAt, summaries, failures })).resolves.toBeUndefined();
     expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("Failed to save crawler run"), "db down");
     warnSpy.mockRestore();
+  });
+});
+
+describe("spec 084 — inferred dates and weekday fields on upsert", () => {
+  const today = new Date("2026-10-15T00:00:00Z");
+  const inferred: OfferInput = {
+    ...MOCK_OFFER,
+    validFrom: today,
+    validFromInferred: true,
+    validUntil: new Date("2026-10-22T00:00:00Z"),
+    validUntilInferred: true,
+  };
+  const storedInferred = {
+    title: MOCK_OFFER.title,
+    description: undefined,
+    merchant: MOCK_OFFER.merchant,
+    category: MOCK_OFFER.category,
+    validFrom: new Date("2026-09-01T00:00:00Z"), // first seen weeks ago
+    validFromInferred: true,
+    validUntil: new Date("2026-10-21T00:00:00Z"), // yesterday's rolled value
+    validUntilInferred: true,
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("writes an inferred validFrom via $setOnInsert only, so first-seen is kept on re-upsert (AC11)", async () => {
+    mockFindOne.mockReturnValue({ lean: () => Promise.resolve(storedInferred) });
+    mockFindOneAndUpdate.mockResolvedValue({ createdAt: new Date("2026-09-01"), updatedAt: new Date() });
+
+    await upsertOffers([inferred]);
+
+    const [, update] = mockFindOneAndUpdate.mock.calls[0];
+    expect(update.$set.validFrom).toBeUndefined();
+    expect(update.$set.validFromInferred).toBeUndefined();
+    expect(update.$setOnInsert.validFrom).toEqual(today);
+    expect(update.$setOnInsert.validFromInferred).toBe(true);
+    // the rolling validUntil is re-computed every crawl
+    expect(update.$set.validUntil).toEqual(inferred.validUntil);
+    expect(update.$set.validUntilInferred).toBe(true);
+  });
+
+  it("$sets a bank-provided validFrom and clears the inferred flag", () => {
+    const update = buildOfferUpdate({ ...MOCK_OFFER, validFromInferred: false }, null, today);
+    expect(update.$set.validFrom).toEqual(MOCK_OFFER.validFrom);
+    expect(update.$set.validFromInferred).toBe(false);
+    expect(update.$setOnInsert.validFrom).toBeUndefined();
+  });
+
+  it("rolled inferred validUntil / re-expanded applicableDates don't trigger re-enrichment (AC8)", async () => {
+    mockFindOne.mockReturnValue({
+      lean: () => Promise.resolve({ ...storedInferred, applicableWeekdays: [2] }),
+    });
+    mockFindOneAndUpdate.mockResolvedValue({ createdAt: new Date("2026-09-01"), updatedAt: new Date() });
+
+    await upsertOffers([{ ...inferred, applicableWeekdays: [2], applicableDates: ["2026-10-20"] }]);
+
+    const [, update] = mockFindOneAndUpdate.mock.calls[0];
+    expect(update.$set.enrichmentStatus).toBeUndefined();
+    expect(update.$set.applicableWeekdays).toEqual([2]);
+    expect(update.$set.applicableDates).toEqual(["2026-10-20"]);
+  });
+
+  it("a real validUntil change still re-queues enrichment", () => {
+    const update = buildOfferUpdate(
+      { ...inferred, validUntil: new Date("2026-12-31T00:00:00Z"), validUntilInferred: false },
+      storedInferred,
+      today,
+    );
+    expect(update.$set.enrichmentStatus).toBe("pending");
+  });
+
+  it("keeps an enrichment-written applicableDates when text is unchanged and the crawler found no rule", () => {
+    const update = buildOfferUpdate(inferred, storedInferred, today);
+    expect(update.$unset).toBeUndefined();
+  });
+
+  it("unsets crawler-written weekday fields when the rule disappears", () => {
+    const update = buildOfferUpdate(inferred, { ...storedInferred, applicableWeekdays: [2] }, today);
+    expect(update.$unset).toEqual({ applicableWeekdays: "", applicableDates: "" });
+  });
+
+  it("buildCrawlerRunRecord totals include datesInferred and skippedInvalid (AC12)", () => {
+    const rec = buildCrawlerRunRecord({
+      startedAt: today,
+      finishedAt: today,
+      failures: [],
+      env: {} as unknown as NodeJS.ProcessEnv,
+      summaries: [
+        { bank: "hnb", status: "success", scraped: 5, datesInferred: { validFrom: 3, validUntil: 2 }, skippedInvalid: 1 },
+        { bank: "boc", status: "success", scraped: 2, datesInferred: { validFrom: 1, validUntil: 0 } },
+        { bank: "amex_ntb", status: "error", error: "boom" },
+      ],
+    });
+    expect(rec.totals.datesInferred).toBe(6);
+    expect(rec.totals.skippedInvalid).toBe(1);
   });
 });

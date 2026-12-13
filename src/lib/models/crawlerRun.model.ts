@@ -12,6 +12,11 @@ export interface ICrawlerBankSummary {
   expired?: number;
   error?: string;
   durationMs?: number;
+  /** Spec 084 date normalisation counts (absent on runs recorded before it). */
+  datesInferred?: { validFrom: number; validUntil: number };
+  datesFromText?: number;
+  skippedInvalid?: number;
+  weekdayRules?: number;
 }
 
 export interface ICrawlerRunFailure {
@@ -26,6 +31,10 @@ export interface ICrawlerRunTotals {
   updated: number;
   expired: number;
   errors: number;
+  /** Spec 084: validFrom + validUntil inferences summed into one number. */
+  datesInferred?: number;
+  /** Spec 084: offers that failed OfferInputSchema after date normalisation. */
+  skippedInvalid?: number;
 }
 
 export interface ICrawlerRun {
@@ -48,6 +57,13 @@ const BankSummarySchema = new Schema<ICrawlerBankSummary>(
     expired: Number,
     error: String,
     durationMs: Number,
+    datesInferred: {
+      type: new Schema({ validFrom: Number, validUntil: Number }, { _id: false }),
+      default: undefined,
+    },
+    datesFromText: Number,
+    skippedInvalid: Number,
+    weekdayRules: Number,
   },
   { _id: false },
 );
@@ -74,6 +90,8 @@ const CrawlerRunSchema = new Schema<ICrawlerRun>(
       updated: { type: Number, default: 0 },
       expired: { type: Number, default: 0 },
       errors: { type: Number, default: 0 },
+      datesInferred: { type: Number, default: 0 },
+      skippedInvalid: { type: Number, default: 0 },
     },
     failures: { type: [FailureSchema], default: [] },
   },

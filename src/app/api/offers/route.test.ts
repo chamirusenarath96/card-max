@@ -226,11 +226,17 @@ describe("GET /api/offers", () => {
   const ENDS_ON_OR_AFTER = expect.objectContaining({
     $or: [{ validUntil: { $gte: expect.any(Date) } }, { validUntil: { $exists: false } }],
   });
+  // Spec 084: weekday-rule offers must have the day (or a day in the window) in applicableDates.
+  const NO_DATES = [{ applicableDates: { $exists: false } }, { applicableDates: { $size: 0 } }];
+  const applicableOn = (key: string) => ({ $or: [...NO_DATES, { applicableDates: key }] });
+  const applicableWithin = (range: Record<string, string>) => ({
+    $or: [...NO_DATES, { applicableDates: { $elemMatch: range } }],
+  });
 
   it("builds date filter for activeOn", async () => {
     await GET(makeRequest({ activeOn: "2026-06-15" }));
     const filterArg = lastFindFilter();
-    expect(filterArg.$and).toEqual([STARTS_BY, ENDS_ON_OR_AFTER]);
+    expect(filterArg.$and).toEqual([STARTS_BY, ENDS_ON_OR_AFTER, applicableOn("2026-06-15")]);
     expect(filterArg.validFrom).toBeUndefined();
   });
 
@@ -244,19 +250,51 @@ describe("GET /api/offers", () => {
 
   it("builds overlap filter for activeFrom", async () => {
     await GET(makeRequest({ activeFrom: "2026-03-01" }));
-    expect(lastFindFilter().$and).toEqual([ENDS_ON_OR_AFTER]);
+    expect(lastFindFilter().$and).toEqual([ENDS_ON_OR_AFTER, applicableWithin({ $gte: "2026-03-01" })]);
   });
 
   it("builds validFrom.$lte filter for activeTo, keeping offers with no validFrom", async () => {
     await GET(makeRequest({ activeTo: "2026-12-31" }));
-    expect(lastFindFilter().$and).toEqual([STARTS_BY]);
+    expect(lastFindFilter().$and).toEqual([STARTS_BY, applicableWithin({ $lte: "2026-12-31" })]);
   });
 
   it("builds combined overlap filter for activeFrom + activeTo", async () => {
     await GET(makeRequest({ activeFrom: "2026-03-01", activeTo: "2026-06-30" }));
     const filterArg = lastFindFilter();
-    expect(filterArg.$and).toEqual([STARTS_BY, ENDS_ON_OR_AFTER]);
+    expect(filterArg.$and).toEqual([
+      STARTS_BY,
+      ENDS_ON_OR_AFTER,
+      applicableWithin({ $gte: "2026-03-01", $lte: "2026-06-30" }),
+    ]);
     expect(filterArg.$or).toBeUndefined();
+  });
+
+  // Spec 084 AC16 — mocked-DB approximation of "an every-Tuesday offer is matched only on Tuesdays".
+  // TODO: integration test needs real DB
+  it("activeOn on a Tuesday vs a Wednesday asks for that exact day in applicableDates (spec 084 AC16)", async () => {
+    await GET(makeRequest({ activeOn: "2026-10-06" })); // Tuesday
+    expect(lastFindFilter().$and[2]).toEqual(applicableOn("2026-10-06"));
+    await GET(makeRequest({ activeOn: "2026-10-07" })); // Wednesday
+    expect(lastFindFilter().$and[2]).toEqual(applicableOn("2026-10-07"));
+  });
+
+  it("returns applicableWeekdays, applicableDates and the inferred flags (spec 084 AC19)", async () => {
+    mockLean.mockResolvedValueOnce([
+      makeOffer({
+        applicableWeekdays: [2],
+        applicableDates: ["2026-10-06"],
+        validFromInferred: true,
+        validUntilInferred: false,
+      }),
+    ]);
+    const res = await GET(makeRequest());
+    const { data } = await res.json();
+    expect(data[0]).toMatchObject({
+      applicableWeekdays: [2],
+      applicableDates: ["2026-10-06"],
+      validFromInferred: true,
+      validUntilInferred: false,
+    });
   });
 
   it("returns 200 when activeFrom and activeTo are valid ISO dates", async () => {

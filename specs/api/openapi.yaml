@@ -82,7 +82,9 @@ paths:
           in: query
           description: |
             ISO 8601 date. Returns only offers whose validity window covers this exact date
-            (`validFrom <= activeOn <= validUntil`). Offers with no `validUntil` are always included.
+            (`validFrom <= activeOn <= validUntil`) **and**, when the offer has
+            `applicableDates` (a weekday rule, spec 084), `activeOn` is one of them —
+            e.g. an "every Tuesday" offer matches only Tuesdays.
           schema:
             type: string
             format: date
@@ -91,8 +93,9 @@ paths:
           in: query
           description: |
             ISO 8601 date. Start of a date window. Returns offers that are active at any point
-            from `activeFrom` onwards (i.e. `validUntil >= activeFrom`).
-            Combine with `activeTo` for a full overlap window.
+            from `activeFrom` onwards (i.e. `validUntil >= activeFrom`). When the offer has
+            `applicableDates`, at least one of them must fall in the window (open-ended on a
+            missing side). Combine with `activeTo` for a full overlap window.
           schema:
             type: string
             format: date
@@ -101,7 +104,8 @@ paths:
           in: query
           description: |
             ISO 8601 date. End of a date window. Returns offers that start on or before `activeTo`
-            (i.e. `validFrom <= activeTo`). Combine with `activeFrom` for a full overlap window.
+            (i.e. `validFrom <= activeTo`). When the offer has `applicableDates`, at least one of
+            them must fall in the window. Combine with `activeFrom` for a full overlap window.
           schema:
             type: string
             format: date
@@ -435,6 +439,8 @@ components:
         - isExpired
         - sourceUrl
         - scrapedAt
+        - validFrom
+        - validUntil
         - createdAt
         - updatedAt
       properties:
@@ -489,15 +495,50 @@ components:
         validFrom:
           type: string
           format: date-time
-          nullable: true
-          description: ISO 8601 timestamp when the offer becomes active. Null if not specified by the bank.
+          description: |
+            First day the offer is valid (UTC midnight of the calendar day). Always present
+            (spec 084): when the bank gives no start date it is the day the crawler first saw
+            the offer, and `validFromInferred` is `true`.
           example: "2026-01-01T00:00:00.000Z"
         validUntil:
           type: string
           format: date-time
-          nullable: true
-          description: ISO 8601 timestamp when the offer expires. Null if not specified by the bank.
-          example: "2026-06-30T23:59:59.000Z"
+          description: |
+            Last day the offer is valid, inclusive (UTC midnight of the calendar day). Always
+            present (spec 084): when the bank gives no end date it is `scrapedAt + 7 days`,
+            moved forward on every crawl that still lists the offer, and `validUntilInferred`
+            is `true` (the UI shows "Ongoing").
+          example: "2026-06-30T00:00:00.000Z"
+        validFromInferred:
+          type: boolean
+          description: "`true` when `validFrom` came from the crawler's fallback rule (first-seen date), not the bank."
+          example: false
+        validUntilInferred:
+          type: boolean
+          description: "`true` when `validUntil` came from the crawler's fallback rule (rolling scrapedAt + 7 days), not the bank."
+          example: false
+        applicableWeekdays:
+          type: array
+          description: |
+            Weekdays the offer is redeemable on (0 = Sunday … 6 = Saturday), detected from the
+            offer text by the crawler (spec 084). Absent = every day.
+          items:
+            type: integer
+            minimum: 0
+            maximum: 6
+          minItems: 1
+          maxItems: 6
+          example: [2]
+        applicableDates:
+          type: array
+          description: |
+            Calendar days (within `validFrom`–`validUntil`, capped at one year ahead) on which the
+            offer is redeemable — the expansion of `applicableWeekdays`, or of conditions found by
+            AI enrichment (spec 044). Used by the `activeOn` / `activeFrom` / `activeTo` filters.
+          items:
+            type: string
+            format: date
+          example: ["2026-10-06", "2026-10-13"]
         isExpired:
           type: boolean
           description: |

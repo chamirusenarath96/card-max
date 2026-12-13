@@ -40,7 +40,13 @@ const ENRICHMENT_RELEVANT_FIELDS = [
 ] as const;
 
 type EnrichmentRelevantField = (typeof ENRICHMENT_RELEVANT_FIELDS)[number];
-type ExistingOfferSnapshot = Partial<Record<EnrichmentRelevantField, unknown>> | null;
+type ExistingOfferSnapshot =
+  | (Partial<Record<EnrichmentRelevantField, unknown>> & {
+      validFromInferred?: boolean;
+      validUntilInferred?: boolean;
+      applicableWeekdays?: number[];
+    })
+  | null;
 
 function normalizeForCompare(value: unknown): string {
   if (value === undefined || value === null) return "";
@@ -48,11 +54,63 @@ function normalizeForCompare(value: unknown): string {
   return String(value);
 }
 
-function needsReEnrichment(existing: ExistingOfferSnapshot, incoming: OfferInput): boolean {
+/**
+ * Spec 084 AC8: a rolled inferred validUntil (scrapedAt + 7 days, moved every
+ * day) or an inferred validFrom (kept at first-seen by $setOnInsert) is not a
+ * real change, so it must not re-queue enrichment. applicableDates /
+ * applicableWeekdays are deliberately not enrichment-relevant either.
+ */
+export function needsReEnrichment(existing: ExistingOfferSnapshot, incoming: OfferInput): boolean {
   if (!existing) return true; // brand new offer
-  return ENRICHMENT_RELEVANT_FIELDS.some(
-    (field) => normalizeForCompare(existing[field]) !== normalizeForCompare(incoming[field])
-  );
+  return ENRICHMENT_RELEVANT_FIELDS.some((field) => {
+    if (field === "validUntil" && existing.validUntilInferred && incoming.validUntilInferred) return false;
+    if (field === "validFrom" && incoming.validFromInferred && existing.validFrom) return false;
+    return normalizeForCompare(existing[field]) !== normalizeForCompare(incoming[field]);
+  });
+}
+
+/**
+ * Build the Mongo update for one normalised offer (spec 084).
+ * - A bank-provided validFrom is $set; an inferred one (first-seen) is only
+ *   written on insert, or when a stored document somehow has none.
+ * - A detected weekday rule $sets applicableWeekdays + applicableDates. With
+ *   no rule, applicableWeekdays is unset, and applicableDates only when the
+ *   crawler wrote it (stored weekday rule) or the offer text changed — so an
+ *   enrichment result for unchanged text is never wiped.
+ */
+export function buildOfferUpdate(
+  offer: OfferInput,
+  existing: ExistingOfferSnapshot,
+  now: Date = new Date(),
+): { $set: Record<string, unknown>; $setOnInsert: Record<string, unknown>; $unset?: Record<string, ""> } {
+  const { validFrom, validFromInferred, applicableWeekdays, applicableDates, ...rest } = offer;
+  const reEnrich = needsReEnrichment(existing, offer);
+  const $set: Record<string, unknown> = { ...rest, isExpired: false };
+  const $setOnInsert: Record<string, unknown> = { createdAt: now };
+  const $unset: Record<string, ""> = {};
+
+  if (!validFromInferred) {
+    $set.validFrom = validFrom;
+    $set.validFromInferred = false;
+  } else if (existing && !existing.validFrom) {
+    $set.validFrom = validFrom;
+    $set.validFromInferred = true;
+  } else {
+    $setOnInsert.validFrom = validFrom;
+    $setOnInsert.validFromInferred = true;
+  }
+
+  if (applicableWeekdays && applicableDates) {
+    $set.applicableWeekdays = applicableWeekdays;
+    $set.applicableDates = applicableDates;
+  } else if (existing) {
+    if (existing.applicableWeekdays) $unset.applicableWeekdays = "";
+    if (existing.applicableWeekdays || reEnrich) $unset.applicableDates = "";
+  }
+
+  if (reEnrich) $set.enrichmentStatus = "pending";
+
+  return Object.keys($unset).length > 0 ? { $set, $setOnInsert, $unset } : { $set, $setOnInsert };
 }
 
 /**
@@ -82,23 +140,18 @@ export async function upsertOffers(offers: OfferInput[]): Promise<UpsertResult> 
         category: 1,
         validFrom: 1,
         validUntil: 1,
+        validFromInferred: 1,
+        validUntilInferred: 1,
+        applicableWeekdays: 1,
       })
-        .lean()
+        .lean<NonNullable<ExistingOfferSnapshot>>()
         .catch(() => null);
 
-      const setFields: Record<string, unknown> = { ...offer, isExpired: false };
-      if (needsReEnrichment(existing, offer)) {
-        setFields.enrichmentStatus = "pending";
-      }
-
-      const result = await OfferModel.findOneAndUpdate(
-        filter,
-        {
-          $set: setFields,
-          $setOnInsert: { createdAt: new Date() },
-        },
-        { upsert: true, new: true, lean: true }
-      );
+      const result = await OfferModel.findOneAndUpdate(filter, buildOfferUpdate(offer, existing), {
+        upsert: true,
+        new: true,
+        lean: true,
+      });
 
       if (result) {
         // Check if it was newly inserted (createdAt === updatedAt ~ within 1s)
@@ -123,7 +176,7 @@ export async function upsertOffers(offers: OfferInput[]): Promise<UpsertResult> 
  */
 export async function expireStaleOffers(
   bank: Bank,
-  activeOffers: OfferInput[]
+  activeOffers: Array<Pick<OfferInput, "title">>
 ): Promise<number> {
   const activeTitles = activeOffers.map((o) => o.title);
 
@@ -192,6 +245,11 @@ export function buildCrawlerRunRecord({
       updated: sum("updated"),
       expired: sum("expired"),
       errors: summaries.filter((r) => r.status === "error").length,
+      datesInferred: summaries.reduce(
+        (s, r) => s + (r.datesInferred?.validFrom ?? 0) + (r.datesInferred?.validUntil ?? 0),
+        0,
+      ),
+      skippedInvalid: summaries.reduce((s, r) => s + (r.skippedInvalid ?? 0), 0),
     },
   };
 }

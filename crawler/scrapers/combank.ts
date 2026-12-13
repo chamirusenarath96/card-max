@@ -13,7 +13,7 @@
  *        - category (from URL path segment)
  *   Detail pages are fetched with concurrency=5 and a polite delay.
  */
-import { OfferInputSchema, type OfferInput } from "../../specs/data/offer.schema";
+import { ScrapedOfferSchema, type ScrapedOffer } from "../../specs/data/offer.schema";
 import { fetchHtml, pLimit, sleep } from "../utils/http";
 import { fetchHtmlWithProxyFallback } from "../utils/proxyFetch";
 import { parseDiscount } from "../utils/parseDiscount";
@@ -24,7 +24,7 @@ const LISTING_URL = "https://www.combank.lk/rewards-promotions";
 const BASE_URL = "https://www.combank.lk";
 
 /** URL path category segment → our schema enum */
-const CATEGORY_MAP: Record<string, OfferInput["category"]> = {
+const CATEGORY_MAP: Record<string, ScrapedOffer["category"]> = {
   "food-restaurants": "dining",
   "food": "dining",
   "restaurants": "dining",
@@ -52,9 +52,9 @@ const MONTH_MAP: Record<string, number> = {
   september: 9, october: 10, november: 11, december: 12,
 };
 
-export async function scrape(): Promise<OfferInput[]> {
+export async function scrape(): Promise<ScrapedOffer[]> {
   console.log("[combank] Starting scrape…");
-  const offers: OfferInput[] = [];
+  const offers: ScrapedOffer[] = [];
 
   try {
     // Phase 1: get offer URLs from listing page
@@ -82,7 +82,7 @@ export async function scrape(): Promise<OfferInput[]> {
 
     for (const raw of results) {
       if (!raw) continue;
-      const result = OfferInputSchema.safeParse(raw);
+      const result = ScrapedOfferSchema.safeParse(raw);
       if (result.success) {
         offers.push(result.data);
       } else {
@@ -99,9 +99,9 @@ export async function scrape(): Promise<OfferInput[]> {
 }
 
 /** Extract all unique /rewards-promotion/[category]/[slug] links */
-function extractOfferLinks(html: string): Array<{ url: string; category: OfferInput["category"] }> {
+function extractOfferLinks(html: string): Array<{ url: string; category: ScrapedOffer["category"] }> {
   const seen = new Set<string>();
-  const links: Array<{ url: string; category: OfferInput["category"] }> = [];
+  const links: Array<{ url: string; category: ScrapedOffer["category"] }> = [];
 
   // Match href="/rewards-promotion/category/slug" or full URLs
   const re = /href="((?:https?:\/\/www\.combank\.lk)?\/rewards-promotion\/([^/"]+)\/[^"]+)"/gi;
@@ -128,8 +128,8 @@ function extractOfferLinks(html: string): Array<{ url: string; category: OfferIn
 function parseDetailPage(
   html: string,
   sourceUrl: string,
-  category: OfferInput["category"]
-): Partial<OfferInput> | null {
+  category: ScrapedOffer["category"]
+): Partial<ScrapedOffer> | null {
   // Title: first <h2> on the page
   const title = extractFirst(html, /<h2[^>]*>([\s\S]*?)<\/h2>/i);
   if (!title) return null;
@@ -256,7 +256,7 @@ function extractFirst(html: string, pattern: RegExp): string | undefined {
   return m ? cleanText(m[1]) : undefined;
 }
 
-function detectCategoryFromSlug(slug: string): OfferInput["category"] {
+function detectCategoryFromSlug(slug: string): ScrapedOffer["category"] {
   if (/food|dining|restaurant|cafe/.test(slug)) return "dining";
   if (/travel|hotel|leisure/.test(slug)) return "travel";
   if (/fuel/.test(slug)) return "fuel";

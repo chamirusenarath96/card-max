@@ -36,6 +36,8 @@ const SIMILAR_OFFER: Offer = {
   isExpired: false,
   sourceUrl: "https://www.hnb.lk/offers/cargills",
   scrapedAt: new Date("2026-01-01"),
+  validFrom: new Date(2026, 0, 1),
+  validUntil: new Date(2026, 11, 31),
 };
 
 describe("OfferDetailView", () => {
@@ -82,18 +84,38 @@ describe("OfferDetailView", () => {
     expect(screen.queryByTestId("offer-detail-description")).not.toBeInTheDocument();
   });
 
-  // Edge case: no validUntil → "No expiry date"
+  // Spec 084 AC21: inferred validUntil → "Ongoing" (replaces "No expiry date")
 
-  it("shows 'No expiry date' when validUntil is missing", () => {
-    const offer = { ...BASE_OFFER, validUntil: undefined };
+  it("shows 'Ongoing' when validUntil is inferred, keeping a real start date", () => {
+    const offer = { ...BASE_OFFER, validUntilInferred: true };
     render(<OfferDetailView offer={offer} similarOffers={[]} />);
-    expect(screen.getByTestId("offer-detail-validity")).toHaveTextContent("No expiry date");
+    const validity = screen.getByTestId("offer-detail-validity");
+    expect(validity).toHaveTextContent("From 1 Jan 2026 · Ongoing");
+    expect(validity).not.toHaveTextContent("31 Dec");
   });
 
-  it("shows 'No expiry date' with no validity dates at all", () => {
-    const offer = { ...BASE_OFFER, validFrom: undefined, validUntil: undefined };
+  it("shows only 'Ongoing' when both dates are inferred", () => {
+    const offer = { ...BASE_OFFER, validFromInferred: true, validUntilInferred: true };
     render(<OfferDetailView offer={offer} similarOffers={[]} />);
-    expect(screen.getByTestId("offer-detail-validity")).toHaveTextContent("No expiry date");
+    expect(screen.getByTestId("offer-detail-validity")).toHaveTextContent(/^Ongoing$/);
+  });
+
+  it("omits an inferred start date", () => {
+    const offer = { ...BASE_OFFER, validFromInferred: true };
+    render(<OfferDetailView offer={offer} similarOffers={[]} />);
+    expect(screen.getByTestId("offer-detail-validity")).toHaveTextContent("Until 31 Dec 2026");
+  });
+
+  // Spec 084 AC20: weekday rule
+
+  it("renders offer-detail-weekday-rule when applicableWeekdays is set", () => {
+    render(<OfferDetailView offer={{ ...BASE_OFFER, applicableWeekdays: [2] }} similarOffers={[]} />);
+    expect(screen.getByTestId("offer-detail-weekday-rule")).toHaveTextContent("Every Tuesday");
+  });
+
+  it("renders no weekday rule without applicableWeekdays", () => {
+    render(<OfferDetailView offer={BASE_OFFER} similarOffers={[]} />);
+    expect(screen.queryByTestId("offer-detail-weekday-rule")).not.toBeInTheDocument();
   });
 
   // AC3: View Original Offer link

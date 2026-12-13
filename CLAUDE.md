@@ -57,6 +57,10 @@ Crawler (GitHub Actions daily cron)
                                           offer descriptions — spec 090
   └── /crawler/utils/truncate.ts        → shared `truncateDescription()` (≤ 2000,
                                           line/sentence/word boundary) — specs 083/090
+  └── /crawler/utils/normalizeOfferDates.ts → date post-processing between scrape()
+                                          and upsert: text dates, fallback rule
+                                          (first-seen / rolling +7 days), weekday
+                                          rules → applicableDates — spec 084
   └── /crawler/utils/proxyFetch.ts      → direct fetch first, proxy on 403/block
   └── /crawler/utils/proxyProviders/    → provider registry + Bright Data
                                           (Unlocker, Residential) and legacy

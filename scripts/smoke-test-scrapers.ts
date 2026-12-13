@@ -7,12 +7,12 @@
  */
 import * as ntb from "../crawler/scrapers/ntb";
 import * as amex from "../crawler/scrapers/amex";
-import type { OfferInput } from "../specs/data/offer.schema";
+import type { ScrapedOffer } from "../specs/data/offer.schema";
 
 interface SmokeResult {
   name: string;
   count: number;
-  firstOffer: OfferInput | null;
+  firstOffer: ScrapedOffer | null;
   passed: boolean;
   durationMs: number;
   error?: string;
@@ -20,7 +20,7 @@ interface SmokeResult {
 
 async function runScraper(
   name: string,
-  scraper: { scrape: () => Promise<OfferInput[]> }
+  scraper: { scrape: () => Promise<ScrapedOffer[]> }
 ): Promise<SmokeResult> {
   const start = Date.now();
   try {

@@ -11,14 +11,14 @@
  *      validity text, and detail URL (<a> wrapping the card)
  *   3. On any error: log warning and return [] — never crash the crawl
  */
-import { OfferInputSchema, type OfferInput } from "../../specs/data/offer.schema";
+import { ScrapedOfferSchema, type ScrapedOffer } from "../../specs/data/offer.schema";
 import { parseDiscount } from "../utils/parseDiscount";
 import { fetchHtmlSessioned, sleep } from "../utils/http";
 
 const BASE_URL = "https://www.americanexpress.lk";
 
 // Known category listing URLs — all publicly accessible via plain HTTP
-const CATEGORY_URLS: Array<{ url: string; category: OfferInput["category"] }> = [
+const CATEGORY_URLS: Array<{ url: string; category: ScrapedOffer["category"] }> = [
   { url: `${BASE_URL}/en/offers/dining-offers`, category: "dining" },
   { url: `${BASE_URL}/en/offers/wellness-offers`, category: "wellness" },
   { url: `${BASE_URL}/en/offers/supermarket-offers`, category: "groceries" },
@@ -40,10 +40,10 @@ const MONTH_MAP: Record<string, number> = {
   jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12,
 };
 
-export async function scrape(): Promise<OfferInput[]> {
+export async function scrape(): Promise<ScrapedOffer[]> {
   console.log("[amex] Starting scrape via HTTP…");
 
-  const allOffers: OfferInput[] = [];
+  const allOffers: ScrapedOffer[] = [];
   const seen = new Set<string>(); // deduplicate by sourceUrl
   const cookieJar = new Map<string, string>();
 
@@ -70,7 +70,7 @@ export async function scrape(): Promise<OfferInput[]> {
           const { validFrom, validUntil } = extractDates(card.validityText);
           const category = detectCategory(card.merchant, card.discountText) ?? defaultCategory;
 
-          const raw: Partial<OfferInput> = {
+          const raw: Partial<ScrapedOffer> = {
             bank: "amex_ntb",
             bankDisplayName: "American Express (NTB)",
             title: card.merchant.substring(0, 300),
@@ -88,7 +88,7 @@ export async function scrape(): Promise<OfferInput[]> {
             scrapedAt: new Date(),
           };
 
-          const result = OfferInputSchema.safeParse(raw);
+          const result = ScrapedOfferSchema.safeParse(raw);
           if (result.success) {
             allOffers.push(result.data);
           } else {
@@ -226,7 +226,7 @@ function buildDate(day: string, month: string, year: string): Date | undefined {
   return isNaN(d.getTime()) ? undefined : d;
 }
 
-function detectCategory(merchant: string, offerText: string): OfferInput["category"] | undefined {
+function detectCategory(merchant: string, offerText: string): ScrapedOffer["category"] | undefined {
   const text = `${merchant} ${offerText}`.toLowerCase();
   if (/dining|restaurant|food|pizza|burger|cafe/.test(text)) return "dining";
   if (/hotel|resort|lodging|accommodation|stay/.test(text)) return "travel";

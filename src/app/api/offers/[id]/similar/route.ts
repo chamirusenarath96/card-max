@@ -14,6 +14,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { dbConnect } from "@/lib/db/connect";
 import { OfferModel } from "@/lib/models/offer.model";
 import mongoose from "mongoose";
+import { buildOverlapConditions } from "@/lib/offers/dateFilters";
 
 const DEFAULT_LIMIT = 6;
 const MAX_LIMIT = 20;
@@ -55,15 +56,11 @@ export async function GET(
       isExpired: false,
     };
 
-    // Overlap-window pattern mirrors activeFrom/activeTo in /api/offers/route.ts.
-    // Falls back to category-only matching when the source offer has no validity dates.
-    if (source.validFrom || source.validUntil) {
-      // A candidate with no validFrom/validUntil is treated as open-ended on that side.
-      filter.$and = [
-        { $or: [{ validFrom: { $lte: source.validUntil ?? new Date(8640000000000000) } }, { validFrom: null }] },
-        { $or: [{ validUntil: { $gte: source.validFrom ?? new Date(0) } }, { validUntil: { $exists: false } }] },
-      ];
-    }
+    // Overlap with the source offer's window, respecting candidates'
+    // applicableDates (spec 084) — same shared builder as /api/offers.
+    // Falls back to category-only matching when the source has no dates.
+    const overlap = buildOverlapConditions(source.validFrom, source.validUntil);
+    if (overlap.length) filter.$and = overlap;
 
     const raw = await OfferModel.find(filter)
       .sort({ createdAt: -1 })

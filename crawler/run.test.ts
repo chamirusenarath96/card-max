@@ -234,4 +234,73 @@ describe("crawler run pipeline", () => {
     expect(arg.finishedAt.getTime()).toBeGreaterThanOrEqual(arg.startedAt.getTime());
     expect(order).toEqual(["save", "disconnect"]);
   });
+
+  it("normalises dates before upsertOffers, records stats, and expires against the full scraped list (spec 084 AC5, AC12, AC15)", async () => {
+    process.env.MONGODB_URI = "mongodb://localhost:27017/test";
+
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    const upsertMock = vi.fn().mockResolvedValue({ inserted: 2, updated: 0, skipped: 0 });
+    const expireMock = vi.fn().mockResolvedValue(0);
+    vi.doMock("dotenv", () => ({ default: { config: vi.fn() }, config: vi.fn() }));
+    vi.doMock("./utils/db", () => ({
+      connectDb: vi.fn().mockResolvedValue(undefined),
+      disconnectDb: vi.fn().mockResolvedValue(undefined),
+      upsertOffers: upsertMock,
+      expireStaleOffers: expireMock,
+      getActiveOfferCountsByBank: vi.fn().mockResolvedValue({}),
+      saveCrawlerRun: vi.fn().mockResolvedValue(undefined),
+    }));
+    const base = {
+      bank: "hnb",
+      bankDisplayName: "HNB",
+      merchant: "Cafe",
+      category: "dining",
+      offerType: "other",
+      sourceUrl: "https://example.com/o",
+      scrapedAt: new Date(),
+    };
+    const hnbOffers = [
+      { ...base, title: "Every Tuesday 10% off", description: "Valid every Tuesday" }, // no dates → inferred
+      { ...base, title: "Dated", validFrom: new Date("2026-10-01"), validUntil: new Date("2030-10-31") },
+      { ...base, title: "Broken", sourceUrl: "not a url" }, // fails OfferInputSchema → skippedInvalid
+    ];
+    for (const mod of ["combank", "sampath", "ntb", "amex", "peoples_bank", "boc"]) {
+      vi.doMock(`./scrapers/${mod}`, () => ({ scrape: vi.fn().mockResolvedValue([]) }));
+    }
+    vi.doMock("./scrapers/hnb", () => ({ scrape: vi.fn().mockResolvedValue(hnbOffers) }));
+
+    await import("./run");
+    await vi.waitFor(() => expect(exitSpy).toHaveBeenCalled(), { timeout: 5000 });
+
+    // upsertOffers only receives normalised offers, each with both dates.
+    const hnbCall = upsertMock.mock.calls.find((c) => (c[0] as unknown[]).length > 0)!;
+    const upserted = hnbCall[0] as Array<{ title: string; validFrom: Date; validUntil: Date; validUntilInferred: boolean; applicableWeekdays?: number[] }>;
+    expect(upserted.map((o) => o.title)).toEqual(["Every Tuesday 10% off", "Dated"]);
+    for (const o of upserted) {
+      expect(o.validFrom).toBeInstanceOf(Date);
+      expect(o.validUntil).toBeInstanceOf(Date);
+    }
+    expect(upserted[0]!.validUntilInferred).toBe(true);
+    expect(upserted[0]!.applicableWeekdays).toEqual([2]);
+
+    // Expiry uses the full scraped list, including the invalid one (AC15).
+    const hnbExpire = expireMock.mock.calls.find((c) => c[0] === "hnb")!;
+    expect((hnbExpire[1] as unknown[]).length).toBe(3);
+
+    const summaryCall = logSpy.mock.calls.find((a) => typeof a[0] === "string" && a[0].includes("summaries"));
+    const summary = JSON.parse(summaryCall![0] as string);
+    const hnb = summary.summaries.find((s: { bank: string }) => s.bank === "hnb");
+    expect(hnb).toMatchObject({
+      scraped: 3,
+      datesInferred: { validFrom: 1, validUntil: 1 },
+      datesFromText: 0,
+      skippedInvalid: 1,
+      weekdayRules: 1,
+    });
+    expect(logSpy).toHaveBeenCalledWith(expect.stringContaining("[hnb] dates: inferredFrom=1"));
+  });
 });

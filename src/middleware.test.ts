@@ -11,9 +11,13 @@ import { NextRequest } from "next/server";
 
 // ── vi.hoisted: initialised before vi.mock hoisting ──────────────────────────
 
-const { mockLimit } = vi.hoisted(() => ({
-  mockLimit: vi.fn(),
-}));
+const { mockLimit } = vi.hoisted(() => {
+  // Limiters are only built when both Upstash env vars are set — set them
+  // before ./middleware is imported so the rate-limited paths are exercised.
+  process.env.UPSTASH_REDIS_REST_URL = "https://test.upstash.io";
+  process.env.UPSTASH_REDIS_REST_TOKEN = "test-token";
+  return { mockLimit: vi.fn() };
+});
 
 vi.mock("@upstash/ratelimit", () => {
   // vitest v4 (rolldown): mock constructors must use regular functions, not arrow fns
@@ -158,5 +162,28 @@ describe("middleware — rate limiting", () => {
     const res = await runMiddleware(makeRequest("/api/offers", { ip: "5.5.5.5" }));
     expect(res.status).toBe(200);
     expect(res.headers.get("Retry-After")).toBeNull();
+  });
+});
+
+// ── AC6: missing Upstash env → rate limiting skipped without calling Upstash
+// (the Upstash client retries for ~4 s before failing, so it must not be called)
+describe("middleware — Upstash env not configured", () => {
+  it("passes /api/offers through without calling limit() or building a Redis client", async () => {
+    vi.resetModules();
+    vi.clearAllMocks();
+    vi.stubEnv("UPSTASH_REDIS_REST_URL", "");
+    vi.stubEnv("UPSTASH_REDIS_REST_TOKEN", "");
+    try {
+      const { Redis } = await import("@upstash/redis");
+      const mod = await import("./middleware");
+      const run = mod.default as unknown as (req: NextRequest) => Promise<Response>;
+      const res = await run(makeRequest("/api/offers", { ip: "1.2.3.4" }));
+      expect(res.status).toBe(200);
+      expect(res.headers.get("X-RateLimit-Limit")).toBeNull();
+      expect(mockLimit).not.toHaveBeenCalled();
+      expect(Redis).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

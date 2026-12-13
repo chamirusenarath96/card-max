@@ -16,6 +16,8 @@ const BASE_OFFER: Offer = {
   isExpired: false,
   sourceUrl: "https://www.combank.lk/rewards-promotions/test",
   scrapedAt: new Date("2026-01-01"),
+  validFrom: new Date(2026, 0, 1),
+  validUntil: new Date(2030, 11, 31),
 };
 
 describe("OfferCard", () => {
@@ -154,5 +156,43 @@ describe("OfferCard", () => {
     const eventNotPrevented = fireEvent.click(toggle);
     expect(eventNotPrevented).toBe(false);
     expect(toggle).toHaveTextContent("Show less");
+  });
+  // Spec 084 AC20/AC21 — weekday rule and inferred end date
+  describe.each(["compact", "default", "expanded"] as const)("%s card — spec 084", (size) => {
+    it("renders offer-weekday-rule 'Every Tuesday · until 31 Oct 2026' when applicableWeekdays is set", () => {
+      render(
+        <OfferCard
+          size={size}
+          offer={{
+            ...BASE_OFFER,
+            validFrom: new Date(2026, 9, 1),
+            validFromInferred: true,
+            validUntil: new Date(2026, 9, 31),
+            applicableWeekdays: [2],
+          }}
+        />,
+      );
+      expect(screen.getByTestId("offer-weekday-rule")).toHaveTextContent("Every Tuesday · until 31 Oct 2026");
+      expect(screen.queryByTestId("offer-expiry")).not.toBeInTheDocument();
+    });
+
+    it("renders no weekday rule without applicableWeekdays", () => {
+      render(<OfferCard size={size} offer={BASE_OFFER} />);
+      expect(screen.queryByTestId("offer-weekday-rule")).not.toBeInTheDocument();
+      expect(screen.getByTestId("offer-expiry")).toBeInTheDocument();
+    });
+
+    it("shows 'Ongoing' and no expiry badge for an inferred validUntil", () => {
+      const soon = new Date();
+      soon.setDate(soon.getDate() + 3);
+      render(
+        <OfferCard
+          size={size}
+          offer={{ ...BASE_OFFER, validFromInferred: true, validUntil: soon, validUntilInferred: true }}
+        />,
+      );
+      expect(screen.getByTestId("offer-expiry")).toHaveTextContent("Ongoing");
+      expect(screen.queryByTestId("offer-expiry-badge")).not.toBeInTheDocument();
+    });
   });
 });

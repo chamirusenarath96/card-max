@@ -21,6 +21,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { dbConnect } from "@/lib/db/connect";
 import { OfferModel } from "@/lib/models/offer.model";
 import { OfferQuerySchema } from "../../../../specs/data/offer.schema";
+import { buildActiveDateConditions } from "@/lib/offers/dateFilters";
 
 export async function GET(request: NextRequest) {
   try {
@@ -92,19 +93,9 @@ export async function GET(request: NextRequest) {
       if (maxDiscount !== undefined) filter.discountPercentage.$lte = maxDiscount;
     }
 
-    // Date filtering. A missing validFrom means "valid from the start" and a
-    // missing validUntil means "no end date" — many banks only publish one of them.
-    const startsBy = (d: Date) => ({ $or: [{ validFrom: { $lte: d } }, { validFrom: null }] });
-    const endsOnOrAfter = (d: Date) => ({ $or: [{ validUntil: { $gte: d } }, { validUntil: { $exists: false } }] });
-    const dateConditions: Record<string, unknown>[] = [];
-
-    // activeOn (single date — offer must span it)
-    if (activeOn) dateConditions.push(startsBy(activeOn), endsOnOrAfter(activeOn));
-
-    // activeFrom / activeTo (overlap with window)
-    if (activeTo) dateConditions.push(startsBy(activeTo));
-    if (activeFrom) dateConditions.push(endsOnOrAfter(activeFrom));
-
+    // Date filtering — validity range plus the weekday rule's applicableDates
+    // (spec 084), built by the shared helper also used by /similar.
+    const dateConditions = buildActiveDateConditions({ activeOn, activeFrom, activeTo });
     if (dateConditions.length) filter.$and = dateConditions;
 
     // "Expiring Soon" sort: restrict to offers expiring within 3 days

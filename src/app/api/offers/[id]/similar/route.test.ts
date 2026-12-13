@@ -116,6 +116,15 @@ describe("GET /api/offers/[id]/similar", () => {
     expect(filterArg.$and).toEqual([
       { $or: [{ validFrom: { $lte: new Date("2026-12-31") } }, { validFrom: null }] },
       { $or: [{ validUntil: { $gte: new Date("2026-01-01") } }, { validUntil: { $exists: false } }] },
+      // Spec 084 AC18: candidates with applicableDates need one inside the source window;
+      // candidates without applicableDates are kept.
+      {
+        $or: [
+          { applicableDates: { $exists: false } },
+          { applicableDates: { $size: 0 } },
+          { applicableDates: { $elemMatch: { $gte: "2026-01-01", $lte: "2026-12-31" } } },
+        ],
+      },
     ]);
   });
 

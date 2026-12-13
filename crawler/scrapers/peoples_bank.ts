@@ -17,7 +17,7 @@
  *
  * Returns [] on any error without throwing.
  */
-import { OfferInputSchema, type OfferInput } from "../../specs/data/offer.schema";
+import { ScrapedOfferSchema, type ScrapedOffer } from "../../specs/data/offer.schema";
 import { fetchHtml, sleep } from "../utils/http";
 import { parseDiscount } from "../utils/parseDiscount";
 import { htmlToStructuredText } from "../utils/htmlText";
@@ -25,7 +25,7 @@ import { truncateDescription } from "../utils/truncate";
 
 const BASE_URL = "https://www.peoplesbank.lk";
 
-const CATEGORIES: Array<{ slug: string; defaultCategory: OfferInput["category"] }> = [
+const CATEGORIES: Array<{ slug: string; defaultCategory: ScrapedOffer["category"] }> = [
   { slug: "promotion-category/restaurants", defaultCategory: "dining" },
   { slug: "promotion-category/supermarkets", defaultCategory: "groceries" },
   { slug: "promotion-category/leisure", defaultCategory: "entertainment" },
@@ -47,9 +47,9 @@ const MONTH_MAP: Record<string, number> = {
 /** Tamil Unicode block: U+0B80–U+0BFF; Sinhala block: U+0D80–U+0DFF */
 const NON_LATIN_SCRIPT_RE = /[஀-௿඀-෿ऀ-ॿ]/;
 
-export async function scrape(): Promise<OfferInput[]> {
+export async function scrape(): Promise<ScrapedOffer[]> {
   console.log("[peoples_bank] Starting scrape…");
-  const allOffers: OfferInput[] = [];
+  const allOffers: ScrapedOffer[] = [];
   const seenTitles = new Set<string>();
 
   for (const { slug, defaultCategory } of CATEGORIES) {
@@ -68,7 +68,7 @@ export async function scrape(): Promise<OfferInput[]> {
           await enrichWithDetailPageValidity(raw);
         }
 
-        const result = OfferInputSchema.safeParse(raw);
+        const result = ScrapedOfferSchema.safeParse(raw);
         if (result.success) {
           allOffers.push(result.data);
         } else {
@@ -97,7 +97,7 @@ function isFetchableDetailUrl(sourceUrl: string | undefined, listingUrl: string)
  * Mutates `raw` in place; any fetch/parse failure is caught and logged so the
  * offer's other fields still make it through unaffected (AC6).
  */
-async function enrichWithDetailPageValidity(raw: Partial<OfferInput>): Promise<void> {
+async function enrichWithDetailPageValidity(raw: Partial<ScrapedOffer>): Promise<void> {
   try {
     const html = await fetchHtml(raw.sourceUrl!);
     const text = cleanText(preprocessHtml(html));
@@ -141,8 +141,8 @@ function preprocessHtml(html: string): string {
 function parseOfferCards(
   html: string,
   pageUrl: string,
-  defaultCategory: OfferInput["category"],
-): Partial<OfferInput>[] {
+  defaultCategory: ScrapedOffer["category"],
+): Partial<ScrapedOffer>[] {
   const stripped = preprocessHtml(html);
 
   // If the page explicitly says there are no promotions, skip all parsing
@@ -182,9 +182,9 @@ function parseOfferCards(
 function parseViaOfferArticles(
   html: string,
   pageUrl: string,
-  defaultCategory: OfferInput["category"],
-): Partial<OfferInput>[] {
-  const offers: Partial<OfferInput>[] = [];
+  defaultCategory: ScrapedOffer["category"],
+): Partial<ScrapedOffer>[] {
+  const offers: Partial<ScrapedOffer>[] = [];
 
   // Match each <article class="offer-card">...</article> block
   const articleRe = /<article[^>]+class="[^"]*offer-card[^"]*"[^>]*>([\s\S]*?)<\/article>/gi;
@@ -257,9 +257,9 @@ function parseViaOfferArticles(
 function parseViaPromotionCards(
   html: string,
   pageUrl: string,
-  defaultCategory: OfferInput["category"],
-): Partial<OfferInput>[] {
-  const offers: Partial<OfferInput>[] = [];
+  defaultCategory: ScrapedOffer["category"],
+): Partial<ScrapedOffer>[] {
+  const offers: Partial<ScrapedOffer>[] = [];
 
   const cardRe = /<div[^>]+class="[^"]*promotion-card[^"]*"[^>]*>([\s\S]*?)<\/div>\s*(?=<div|<\/)/gi;
   let m: RegExpExecArray | null;
@@ -321,9 +321,9 @@ function parseViaPromotionCards(
 function parseViaHeadings(
   html: string,
   pageUrl: string,
-  defaultCategory: OfferInput["category"],
-): Partial<OfferInput>[] {
-  const offers: Partial<OfferInput>[] = [];
+  defaultCategory: ScrapedOffer["category"],
+): Partial<ScrapedOffer>[] {
+  const offers: Partial<ScrapedOffer>[] = [];
   const seen = new Set<string>();
 
   const headingRe = /<h[2-5][^>]*>([\s\S]*?)<\/h[2-5]>/gi;
@@ -433,7 +433,7 @@ function buildDate(day: string, month: string, year: string): Date | undefined {
   return isNaN(d.getTime()) ? undefined : d;
 }
 
-function detectCategory(merchant: string, text: string): OfferInput["category"] | null {
+function detectCategory(merchant: string, text: string): ScrapedOffer["category"] | null {
   const t = `${merchant} ${text}`.toLowerCase();
   if (/dining|restaurant|\bfood\b|pizza|burger|cafe|bistro/.test(t)) return "dining";
   if (/hotel|resort|accommodation|stay|lodge|leisure/.test(t)) return "travel";

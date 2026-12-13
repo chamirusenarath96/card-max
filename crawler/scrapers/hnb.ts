@@ -7,7 +7,7 @@
  * Each promotion has: id, title, thumbUrl, from (YYYY-MM-DD), to (YYYY-MM-DD),
  *   card_type ("credit"|"debit"|"credit/debit"), content (HTML)
  */
-import { OfferInputSchema, type OfferInput } from "../../specs/data/offer.schema";
+import { ScrapedOfferSchema, type ScrapedOffer } from "../../specs/data/offer.schema";
 import { fetchJson, sleep } from "../utils/http";
 import { parseDiscount } from "../utils/parseDiscount";
 import { htmlToStructuredText } from "../utils/htmlText";
@@ -57,9 +57,9 @@ async function fetchWithRetry(): Promise<HnbPromotion[]> {
   return [];
 }
 
-export async function scrape(): Promise<OfferInput[]> {
+export async function scrape(): Promise<ScrapedOffer[]> {
   console.log("[hnb] Starting scrape…");
-  const offers: OfferInput[] = [];
+  const offers: ScrapedOffer[] = [];
 
   try {
     const promotions = await fetchWithRetry();
@@ -71,7 +71,7 @@ export async function scrape(): Promise<OfferInput[]> {
       }
 
       const raw = mapPromotion(item);
-      const result = OfferInputSchema.safeParse(raw);
+      const result = ScrapedOfferSchema.safeParse(raw);
       if (result.success) {
         offers.push(result.data);
       } else {
@@ -92,7 +92,7 @@ function buildDetailUrl(id: number | undefined): string | undefined {
   return `${DETAIL_BASE}/${id}`;
 }
 
-function mapPromotion(item: HnbPromotion): Partial<OfferInput> {
+function mapPromotion(item: HnbPromotion): Partial<ScrapedOffer> {
   const title = cleanText(item.title);
   const merchant = extractMerchant(title);
   const discountValue = extractDiscount(item.content);
@@ -193,7 +193,7 @@ function extractDescription(content: string | null | undefined): string | undefi
 }
 
 /** Map content to a category */
-function detectCategory(title: string, content: string): OfferInput["category"] {
+function detectCategory(title: string, content: string): ScrapedOffer["category"] {
   const text = `${title} ${stripHtml(content)}`.toLowerCase();
   if (/dining|restaurant|food|pizza|burger|cafe|bistro|eatery/.test(text)) return "dining";
   if (/hotel|resort|accommodation|stay|travel|flight|airline|holiday/.test(text)) return "travel";

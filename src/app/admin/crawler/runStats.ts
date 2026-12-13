@@ -31,3 +31,14 @@ export function indexRunsByGithubId<T extends Pick<ICrawlerRun, "githubRunId">>(
   }
   return map;
 }
+
+/** "Dates inferred" cell (spec 084): validFrom + validUntil inferences, "—" for runs recorded before spec 084. */
+export function formatDatesInferred(summary: ICrawlerBankSummary | undefined): string {
+  if (!summary?.datesInferred) return "—";
+  return String((summary.datesInferred.validFrom ?? 0) + (summary.datesInferred.validUntil ?? 0));
+}
+
+/** "Skipped (invalid)" cell (spec 084), "—" for runs recorded before spec 084. */
+export function formatSkippedInvalid(summary: ICrawlerBankSummary | undefined): string {
+  return summary?.skippedInvalid === undefined ? "—" : String(summary.skippedInvalid);
+}

@@ -4,10 +4,10 @@
 
 ## Status
 - [x] Spec drafted
-- [ ] Spec reviewed
-- [ ] Implementation started
-- [ ] Tests written
-- [ ] Done
+- [x] Spec reviewed (approved on #197)
+- [x] Implementation started
+- [x] Tests written
+- [ ] Done (set once the PR is merged with CI green)
 
 ## Purpose
 Two date problems make "valid today" wrong:
@@ -254,58 +254,58 @@ abbreviations, case-insensitive. A bare "August 2026" without one of the month-o
 
 ## Acceptance Criteria
 **A. Normalisation**
-- [ ] AC1: `resolveApplicableDates` lives in `crawler/utils/` with its tests. `enrichOffer.ts`
+- [x] AC1: `resolveApplicableDates` lives in `crawler/utils/` with its tests. `enrichOffer.ts`
       imports it from there, and `crawler/enrichment/resolveApplicableDates.ts` no longer exists.
-- [ ] AC2: `parseDateRange` handles every row of its pattern table, including missing-year rollover,
+- [x] AC2: `parseDateRange` handles every row of its pattern table, including missing-year rollover,
       and returns `{}` for text without a date.
-- [ ] AC3: `parseWeekdayRule` handles every row of its pattern table, including ranges, wrapping
+- [x] AC3: `parseWeekdayRule` handles every row of its pattern table, including ranges, wrapping
       ranges, exclusions, the abbreviation guard and contradictions.
-- [ ] AC4: `resolveApplicableDates` expands an explicit weekday list (from `parseWeekdayRule`) over
+- [x] AC4: `resolveApplicableDates` expands an explicit weekday list (from `parseWeekdayRule`) over
       the range, narrowed by an in-text sub-range. "Mon–Thu" over one week gives 4 dates, and results
       don't depend on the `TZ` environment variable.
-- [ ] AC5: `crawler/run.ts` calls `normalizeOfferDates` between `scrape()` and `upsertOffers()` for
+- [x] AC5: `crawler/run.ts` calls `normalizeOfferDates` between `scrape()` and `upsertOffers()` for
       every bank. Weekday/date post-processing has no dependency on `enrich.yml` or any LLM.
-- [ ] AC6: Scraper-provided dates are never overwritten by text-parsed or inferred dates.
-- [ ] AC7: An offer saying "every Tuesday" with range 1–31 Oct 2026 is stored with
+- [x] AC6: Scraper-provided dates are never overwritten by text-parsed or inferred dates.
+- [x] AC7: An offer saying "every Tuesday" with range 1–31 Oct 2026 is stored with
       `applicableWeekdays: [2]` and `applicableDates` = the four Tuesdays of October 2026.
-- [ ] AC8: The daily re-upsert of an offer whose only change is a rolled inferred `validUntil` or a
+- [x] AC8: The daily re-upsert of an offer whose only change is a rolled inferred `validUntil` or a
       re-expanded `applicableDates` window does **not** set `enrichmentStatus: "pending"`.
 
 **B. Strict date policy**
-- [ ] AC9: `OfferSchema`, `OfferInputSchema` and the Mongoose model require `validFrom` and
+- [x] AC9: `OfferSchema`, `OfferInputSchema` and the Mongoose model require `validFrom` and
       `validUntil`. Every scraper's `scrape()` returns `ScrapedOffer[]`.
-- [ ] AC10: Fallback order is listing/API → text (`parseDateRange`) → the fallback rule (first-seen /
+- [x] AC10: Fallback order is listing/API → text (`parseDateRange`) → the fallback rule (first-seen /
       `scrapedAt + 7 days`). No offer is rejected for a missing date, and no offer reaches `upsertOffers` without both dates.
-- [ ] AC11: Inferred dates set `validFromInferred` / `validUntilInferred: true`.
+- [x] AC11: Inferred dates set `validFromInferred` / `validUntilInferred: true`.
       An inferred `validFrom` is the first-seen date and is not moved by later crawls, and an inferred
       `validUntil` is re-computed as `scrapedAt + 7 days` on every crawl that still lists the offer.
-- [ ] AC12: Each bank's `RunSummary` and the persisted `CrawlerRun.summaries[]` contain
+- [x] AC12: Each bank's `RunSummary` and the persisted `CrawlerRun.summaries[]` contain
       `datesInferred.{validFrom,validUntil}`, `datesFromText`, `skippedInvalid` and `weekdayRules`.
       `CrawlerRun.totals` sums `datesInferred` and `skippedInvalid`.
-- [ ] AC13: `/admin/crawler`'s "Latest run by bank" table shows "Dates inferred" and
+- [x] AC13: `/admin/crawler`'s "Latest run by bank" table shows "Dates inferred" and
       "Skipped (invalid)" columns, with "—" for runs recorded before this spec.
-- [ ] AC14: `scripts/migrate-084-offer-dates.ts` (idempotent, supports `--dry-run`, which prints
+- [x] AC14: `scripts/migrate-084-offer-dates.ts` (idempotent, supports `--dry-run`, which prints
       per-bank counts without writing) runs `normalizeOfferDates` logic over every stored offer. It
       fills missing dates from text first, then from the fallback rule: `validFrom = createdAt`
       (first-seen); `validUntil = now + 7 days` for active offers and `updatedAt` (last-seen) for
       `isExpired: true` offers. It also sets `applicableWeekdays`/`applicableDates`. After it runs,
       `countDocuments({ $or: [{ validFrom: null }, { validUntil: null }] })` is 0.
-- [ ] AC15: Offer-identity expiry (`expireStaleOffers`) and zero-offer detection keep using the
+- [x] AC15: Offer-identity expiry (`expireStaleOffers`) and zero-offer detection keep using the
       scraped offer list, so `skippedInvalid` offers never cause mass expiry.
 
 **C. App usage**
-- [ ] AC16: `GET /api/offers?activeOn=D` returns an offer with `applicableDates` only when D is one
+- [x] AC16: `GET /api/offers?activeOn=D` returns an offer with `applicableDates` only when D is one
       of its dates; offers without `applicableDates` use the range alone (spec 081 behaviour).
-- [ ] AC17: `activeFrom`/`activeTo` require at least one `applicableDates` entry inside the window
+- [x] AC17: `activeFrom`/`activeTo` require at least one `applicableDates` entry inside the window
       when the offer has `applicableDates`.
-- [ ] AC18: `GET /api/offers/:id/similar` applies the same rule against the source offer's range.
+- [x] AC18: `GET /api/offers/:id/similar` applies the same rule against the source offer's range.
       Both routes use the shared `src/lib/offers/dateFilters.ts`.
-- [ ] AC19: API responses include `applicableWeekdays`, `applicableDates`, `validFromInferred`,
+- [x] AC19: API responses include `applicableWeekdays`, `applicableDates`, `validFromInferred`,
       `validUntilInferred`. `specs/api/openapi.yaml` documents them, the non-nullable dates, and the
       new filter semantics.
-- [ ] AC20: Offer cards and the detail page show the weekday rule ("Every Tuesday · until 31 Oct")
+- [x] AC20: Offer cards and the detail page show the weekday rule ("Every Tuesday · until 31 Oct")
       when `applicableWeekdays` is set, and nothing extra when it isn't.
-- [ ] AC21: An inferred `validUntil` shows as "Ongoing" with no expiry badge.
+- [x] AC21: An inferred `validUntil` shows as "Ongoing" with no expiry badge.
 
 ## Test Cases
 
