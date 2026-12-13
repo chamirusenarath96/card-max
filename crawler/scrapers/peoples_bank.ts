@@ -47,6 +47,42 @@ const MONTH_MAP: Record<string, number> = {
 /** Tamil Unicode block: U+0B80–U+0BFF; Sinhala block: U+0D80–U+0DFF */
 const NON_LATIN_SCRIPT_RE = /[஀-௿඀-෿ऀ-ॿ]/;
 
+/**
+ * Known peoplesbank.lk site-navigation/corporate-section headings (issue #232).
+ * These appear as plain <h2>-<h5> boilerplate in the page's header/nav/footer
+ * chrome on every page (promotion category pages included), so when a category
+ * page lacks real offer-card/promotion-card markup, the last-resort heading
+ * fallback (parseViaHeadings) would otherwise ingest these as fake "offers" —
+ * no discount, no description, no validity, just a repeated section name.
+ * Matched case-insensitively against the trimmed heading text.
+ */
+export const KNOWN_NAV_HEADINGS = new Set([
+  "support & security",
+  "digital wallet",
+  "business digital banking",
+  "personal digital banking",
+  "merchant & payments",
+  "cards",
+  "treasury information",
+  "treasury",
+  "primary dealer unit",
+  "investment banking unit",
+  "foreign exchange",
+  "foreign currency",
+  "overseas customer services",
+  "personal banking",
+  "corporate banking",
+  "sme banking",
+  "about us",
+  "contact us",
+  "branch locator",
+  "careers",
+  "investor relations",
+  "privacy policy",
+  "terms of use",
+  "sitemap",
+]);
+
 export async function scrape(): Promise<ScrapedOffer[]> {
   console.log("[peoples_bank] Starting scrape…");
   const allOffers: ScrapedOffer[] = [];
@@ -134,6 +170,14 @@ function preprocessHtml(html: string): string {
     /<div[^>]+class="[^"]*sgpb-main-popup-data-container[^"]*"[^>]*>[\s\S]*?<\/div>\s*(?=<div|$)/gi,
     ""
   );
+
+  // Strip site-wide navigation chrome (header/nav/footer) — issue #232. These
+  // wrap the same corporate-section menu (Treasury, Foreign Exchange, Cards, …)
+  // on every page, which the last-resort heading fallback would otherwise be
+  // able to see and mistake for real offers.
+  cleaned = cleaned.replace(/<header[^>]*>[\s\S]*?<\/header>/gi, "");
+  cleaned = cleaned.replace(/<nav[^>]*>[\s\S]*?<\/nav>/gi, "");
+  cleaned = cleaned.replace(/<footer[^>]*>[\s\S]*?<\/footer>/gi, "");
 
   return cleaned;
 }
@@ -334,6 +378,8 @@ function parseViaHeadings(
     if (!rawTitle || rawTitle.length < 5 || seen.has(rawTitle)) continue;
     // Skip Tamil/Sinhala-script headings (staff directory entries)
     if (NON_LATIN_SCRIPT_RE.test(rawTitle)) continue;
+    // Skip known site-navigation/corporate-section headings (issue #232)
+    if (KNOWN_NAV_HEADINGS.has(rawTitle.toLowerCase())) continue;
     seen.add(rawTitle);
 
     const headEnd = m.index + m[0].length;
@@ -353,6 +399,13 @@ function parseViaHeadings(
 
     const discountText = extractDiscountText(rawTitle + " " + (description ?? ""));
     const discount = parseDiscount(discountText);
+
+    // Require at least one genuine offer signal (issue #232) — a real promotion
+    // always carries a discount, a validity date, or a distinct description.
+    // Boilerplate nav/menu headings (e.g. "Primary Dealer Unit") have none of
+    // these, so skip them even if they aren't in the KNOWN_NAV_HEADINGS denylist.
+    if (!discount.discountLabel && !description && !validFrom && !validUntil) continue;
+
     const merchant = extractMerchant(rawTitle);
     const category = detectCategory(merchant, rawTitle + " " + (description ?? "")) ?? defaultCategory;
 
