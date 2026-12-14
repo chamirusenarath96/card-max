@@ -7,7 +7,7 @@
 - [x] Spec reviewed
 - [x] Implementation started
 - [x] Tests written
-- [ ] Done
+- [x] Done
 
 ## Purpose
 Many offer cards render without a real image. When nothing resolves,
