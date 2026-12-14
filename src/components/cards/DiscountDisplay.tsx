@@ -35,6 +35,30 @@ function splitLabel(label: string): { num: string; word: string } | null {
   return { num: match[1]!, word: match[2]!.trim() };
 }
 
+/**
+ * Tier boundaries for `getDiscountColorClass` (spec 095), ascending, each
+ * entry's `min` being its inclusive lower bound.
+ */
+export const DISCOUNT_COLOR_TIERS = [
+  { min: 0, className: "text-muted-foreground" },
+  { min: 15, className: "text-sky-600 dark:text-sky-400" },
+  { min: 30, className: "text-amber-600 dark:text-amber-400" },
+  { min: 50, className: "text-emerald-600 dark:text-emerald-400" },
+] as const;
+
+/**
+ * Maps a parsed percentage value to a tiered colour class — bigger discounts
+ * get a more vivid colour so they stand out when scanning a grid of cards.
+ * Spec: specs/features/095-discount-percentage-color-coding.md (AC1–AC5, AC7)
+ */
+export function getDiscountColorClass(value: number): string {
+  let className: string = DISCOUNT_COLOR_TIERS[0].className;
+  for (const tier of DISCOUNT_COLOR_TIERS) {
+    if (value >= tier.min) className = tier.className;
+  }
+  return className;
+}
+
 export function DiscountDisplay({ label, size = "md", className }: Props) {
   const sizes = SIZE[size];
   const parts = splitLabel(label);
@@ -60,8 +84,8 @@ export function DiscountDisplay({ label, size = "md", className }: Props) {
       className={cn("flex items-baseline gap-1 font-extrabold tracking-tight", className)}
       data-testid="offer-discount"
     >
-      {/* Percentage number — vivid primary green */}
-      <span className={cn(sizes.num, "text-primary")}>{parts.num}</span>
+      {/* Percentage number — tiered colour, bigger discounts stand out more */}
+      <span className={cn(sizes.num, getDiscountColorClass(parseFloat(parts.num)))}>{parts.num}</span>
       {/* Descriptor word — softer foreground so the number pops */}
       {parts.word && (
         <span className={cn(sizes.word, "font-semibold text-foreground/60")}>

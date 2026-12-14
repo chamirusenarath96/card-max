@@ -157,6 +157,17 @@ describe("OfferCard", () => {
     expect(eventNotPrevented).toBe(false);
     expect(toggle).toHaveTextContent("Show less");
   });
+  // Spec 095 AC8 — discount percentage colour-coding is visible identically
+  // across all three card sizes (single shared DiscountDisplay component).
+  it.each(["compact", "default", "expanded"] as const)(
+    "%s card tiers the discount percentage colour (spec 095)",
+    (size) => {
+      render(<OfferCard offer={{ ...BASE_OFFER, discountPercentage: 60 }} size={size} />);
+      const numSpan = screen.getByTestId("offer-discount").querySelector("span")!;
+      expect(numSpan.className).toMatch(/text-emerald-600/);
+    },
+  );
+
   // Spec 084 AC20/AC21 — weekday rule and inferred end date
   describe.each(["compact", "default", "expanded"] as const)("%s card — spec 084", (size) => {
     it("renders offer-weekday-rule 'Every Tuesday · until 31 Oct 2026' when applicableWeekdays is set", () => {
