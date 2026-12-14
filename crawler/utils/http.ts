@@ -17,25 +17,55 @@ const JSON_HEADERS = {
   "Accept-Language": "en-US,en;q=0.5",
 };
 
+export interface FetchHtmlOptions {
+  /**
+   * Abort the request (headers *and* body) after this many milliseconds and
+   * throw a `TimeoutError`. Omit for no timeout beyond undici's defaults
+   * (~5 min headers/body), which is what let a single slow People's Bank
+   * request stall a crawler run for minutes (spec 096 / issue #225).
+   */
+  timeoutMs?: number;
+}
+
+/** Thrown by `fetchHtml` when `options.timeoutMs` elapses before the response completes. */
+export class FetchTimeoutError extends Error {
+  constructor(url: string, timeoutMs: number) {
+    super(`Timed out after ${timeoutMs}ms fetching ${url}`);
+    this.name = "FetchTimeoutError";
+  }
+}
+
 /**
  * Fetch HTML from a URL with browser-like headers.
  * Adds a small delay to be polite to servers.
  */
 export async function fetchHtml(
   url: string,
-  delayMs = 1500
+  delayMs = 1500,
+  options: FetchHtmlOptions = {}
 ): Promise<string> {
   await sleep(delayMs);
 
-  const response = await fetch(url, {
-    headers: DEFAULT_HEADERS,
-  });
+  const { timeoutMs } = options;
+  const signal = timeoutMs !== undefined ? AbortSignal.timeout(timeoutMs) : undefined;
 
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status} fetching ${url}`);
+  try {
+    const response = await fetch(url, {
+      headers: DEFAULT_HEADERS,
+      ...(signal ? { signal } : {}),
+    });
+
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status} fetching ${url}`);
+    }
+
+    return await response.text();
+  } catch (err) {
+    if (timeoutMs !== undefined && signal?.aborted) {
+      throw new FetchTimeoutError(url, timeoutMs);
+    }
+    throw err;
   }
-
-  return response.text();
 }
 
 /**
