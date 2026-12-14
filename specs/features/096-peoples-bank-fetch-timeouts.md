@@ -7,7 +7,7 @@
 - [x] Spec reviewed — issue #225 was approved directly (no prior spec); this spec was written by `card-max-implementer` from the issue's Requirements section
 - [x] Implementation started
 - [x] Tests written
-- [ ] Done
+- [x] Done
 
 ## Purpose
 On the 2026-12-10 crawler run (actions run 48645856541) People's Bank took ~27 of the
