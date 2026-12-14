@@ -7,6 +7,12 @@
  */
 import { describe, it, expect, vi, afterEach } from "vitest";
 
+// Spec 086: run.ts resolves missing merchant images via logo.ts — never hit the
+// network from unit tests. Individual tests override this with vi.doMock.
+vi.mock("./utils/logo", () => ({
+  resolveMerchantImage: vi.fn().mockResolvedValue(undefined),
+}));
+
 describe("crawler run pipeline", () => {
   afterEach(() => {
     vi.resetModules();
@@ -302,5 +308,79 @@ describe("crawler run pipeline", () => {
       weekdayRules: 1,
     });
     expect(logSpy).toHaveBeenCalledWith(expect.stringContaining("[hnb] dates: inferredFrom=1"));
+  });
+  it("resolves missing merchant images once per merchant across banks, keeps scraped URLs, and survives resolver errors (spec 086 AC8–AC10)", async () => {
+    process.env.MONGODB_URI = "mongodb://localhost:27017/test";
+
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    const resolver = vi.fn(async (_existing: string | undefined, merchant: string) => {
+      if (merchant === "Broken Cafe") throw new Error("brandfetch timeout");
+      return `https://logos.example.com/${encodeURIComponent(merchant)}.png`;
+    });
+    vi.doMock("./utils/logo", () => ({ resolveMerchantImage: resolver }));
+
+    const upsertMock = vi.fn().mockResolvedValue({ inserted: 1, updated: 0, skipped: 0 });
+    vi.doMock("dotenv", () => ({ default: { config: vi.fn() }, config: vi.fn() }));
+    vi.doMock("./utils/db", () => ({
+      connectDb: vi.fn().mockResolvedValue(undefined),
+      disconnectDb: vi.fn().mockResolvedValue(undefined),
+      upsertOffers: upsertMock,
+      expireStaleOffers: vi.fn().mockResolvedValue(0),
+      getActiveOfferCountsByBank: vi.fn().mockResolvedValue({}),
+      saveCrawlerRun: vi.fn().mockResolvedValue(undefined),
+    }));
+    const offer = (bank: string, merchant: string, title: string, merchantLogoUrl?: string) => ({
+      bank,
+      bankDisplayName: bank,
+      merchant,
+      title,
+      category: "dining",
+      offerType: "other",
+      sourceUrl: "https://example.com/o",
+      scrapedAt: new Date(),
+      validFrom: new Date("2026-10-01"),
+      validUntil: new Date("2030-10-31"),
+      ...(merchantLogoUrl ? { merchantLogoUrl } : {}),
+    });
+    const hnbOffers = [
+      offer("hnb", "Pizza Hut", "A"),
+      offer("hnb", "pizza hut ", "B"),
+      offer("hnb", "Scraped Co", "C", "https://bank.example.com/scraped.png"),
+      offer("hnb", "Broken Cafe", "D"),
+    ];
+    const bocOffers = [offer("bank_of_ceylon", "Pizza Hut", "E")];
+    for (const mod of ["combank", "sampath", "ntb", "amex", "peoples_bank"]) {
+      vi.doMock(`./scrapers/${mod}`, () => ({ scrape: vi.fn().mockResolvedValue([]) }));
+    }
+    vi.doMock("./scrapers/hnb", () => ({ scrape: vi.fn().mockResolvedValue(hnbOffers) }));
+    vi.doMock("./scrapers/boc", () => ({ scrape: vi.fn().mockResolvedValue(bocOffers) }));
+
+    await import("./run");
+    await vi.waitFor(() => expect(exitSpy).toHaveBeenCalled(), { timeout: 5000 });
+
+    // AC8: one call per distinct merchant across the whole run (Pizza Hut ×3 → 1 call), only for image-less offers.
+    expect(resolver).toHaveBeenCalledTimes(2);
+    expect(resolver.mock.calls.map((c) => c[1]).sort()).toEqual(["Broken Cafe", "Pizza Hut"]);
+
+    const upserted = upsertMock.mock.calls.flatMap((c) => c[0] as Array<{ title: string; merchantLogoUrl?: string }>);
+    const byTitle = Object.fromEntries(upserted.map((o) => [o.title, o.merchantLogoUrl]));
+    expect(byTitle.A).toBe("https://logos.example.com/Pizza%20Hut.png");
+    expect(byTitle.B).toBe("https://logos.example.com/Pizza%20Hut.png");
+    expect(byTitle.E).toBe("https://logos.example.com/Pizza%20Hut.png");
+    // AC10: scraped URL never replaced
+    expect(byTitle.C).toBe("https://bank.example.com/scraped.png");
+    // AC9: resolver throw → saved without image, warning logged, status success
+    expect(Object.keys(byTitle)).toContain("D");
+    expect(byTitle.D).toBeUndefined();
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("Broken Cafe"));
+
+    const summaryCall = logSpy.mock.calls.find((a) => typeof a[0] === "string" && a[0].includes("summaries"));
+    const summary = JSON.parse(summaryCall![0] as string);
+    expect(summary.summaries.find((s: { bank: string }) => s.bank === "hnb").status).toBe("success");
+    expect(exitSpy).toHaveBeenCalledWith(0);
   });
 });

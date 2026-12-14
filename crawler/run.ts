@@ -20,6 +20,7 @@ import * as amex from "./scrapers/amex";
 import * as peoples_bank from "./scrapers/peoples_bank";
 import * as boc from "./scrapers/boc";
 import { normalizeOfferDates } from "./utils/normalizeOfferDates";
+import { enrichMerchantImages, createMerchantImageMemo } from "./utils/enrichMerchantImages";
 import type { ScrapedOffer, Bank } from "../specs/data/offer.schema";
 
 interface ScraperModule {
@@ -54,6 +55,9 @@ async function main(): Promise<void> {
 
   const summaries: RunSummary[] = [];
   let hasError = false;
+  // Spec 086: one merchant-image memo for the whole run, shared by every bank,
+  // so resolveMerchantImage() runs at most once per distinct merchant.
+  const merchantImageMemo = createMerchantImageMemo();
 
   // Run all scrapers in parallel — results are collected via summaries.push()
   await Promise.allSettled(
@@ -67,7 +71,15 @@ async function main(): Promise<void> {
           `[${name}] dates: inferredFrom=${stats.datesInferred.validFrom} inferredUntil=${stats.datesInferred.validUntil} ` +
             `fromText=${stats.datesFromText} weekdayRules=${stats.weekdayRules} skippedInvalid=${stats.skippedInvalid}`
         );
-        const { inserted, updated } = await upsertOffers(accepted);
+        // Spec 086: fill missing merchantLogoUrl (never replaces a scraped one; never throws).
+        const { offers: withImages, stats: imageStats } = await enrichMerchantImages(accepted, {
+          memo: merchantImageMemo,
+          logPrefix: `[${name}]`,
+        });
+        console.log(
+          `[${name}] images: missing=${imageStats.missing} resolved=${imageStats.resolved} resolverCalls=${imageStats.resolverCalls}`
+        );
+        const { inserted, updated } = await upsertOffers(withImages);
         let expired = 0;
         // Expiry and zero-offer detection use the full scraped list, so offers
         // skipped as invalid never cause mass expiry (spec 084 AC15).

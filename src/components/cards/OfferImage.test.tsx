@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
 import { OfferImage } from "./OfferImage";
 
@@ -16,7 +16,7 @@ vi.mock("next/image", () => ({
     [key: string]: unknown;
   }) => (
     // eslint-disable-next-line @next/next/no-img-element
-    <img src={src} alt={alt} data-has-onerror={!!onError} {...rest} />
+    <img src={src} alt={alt} data-has-onerror={!!onError} onError={onError} {...rest} />
   ),
 }));
 
@@ -51,12 +51,26 @@ describe("OfferImage", () => {
     expect(img.getAttribute("data-has-onerror")).toBe("true");
   });
 
-  it("renders the category icon fallback when no logo URL and no clearbit match", () => {
+  it("renders the merchant placeholder when no logo URL and no favicon match (spec 086 AC7)", () => {
     mockBuildFaviconFallbackUrl.mockReturnValueOnce(null);
     const offerNoLogo = { ...BASE_OFFER, merchantLogoUrl: undefined };
     render(<OfferImage offer={offerNoLogo} bankColor="#1B3A6B" />);
-    // Icon fallback renders a div (not an <img>) with the merchant name as text
+    expect(screen.getByTestId("merchant-placeholder")).toBeInTheDocument();
     expect(screen.getByText("Keells Super")).toBeInTheDocument();
+    expect(screen.queryByRole("img")).toBeNull();
+  });
+
+  it("primary onError → favicon onError → merchant placeholder (spec 086 AC7)", () => {
+    render(<OfferImage offer={BASE_OFFER} bankColor="#1B3A6B" />);
+    fireEvent.error(screen.getByRole("img"));
+    const favicon = screen.getByRole("img");
+    expect(favicon).toHaveAttribute(
+      "src",
+      "https://www.google.com/s2/favicons?domain=keells.com&sz=128"
+    );
+    fireEvent.error(favicon);
+    expect(screen.getByTestId("merchant-placeholder")).toBeInTheDocument();
+    expect(screen.queryByRole("img")).toBeNull();
   });
 
   it("primary-stage Image has referrerPolicy=\"no-referrer\" (AC1)", () => {
