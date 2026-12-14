@@ -44,27 +44,13 @@ export const STRATEGIES: readonly Strategy[] = ["keyword", "vector", "hybrid"];
 /** Embeds a batch of texts. `kind` lets providers pick a query vs. document task type. */
 export type EmbedFn = (texts: string[], kind: "query" | "document") => Promise<number[][]>;
 
-/** Max description characters folded into the embedding input (keeps inputs well under model token limits). */
-export const EMBEDDING_DESCRIPTION_CHARS = 1000;
-
-/**
- * The text embedded for one offer (Architecture Decision: composed fields, not
- * `semanticSummary` alone — deterministic, available for every offer, and
- * hashable for change detection in Stage 1).
- */
-export function buildEmbeddingInput(offer: EvalOffer): string {
-  const description = offer.description?.slice(0, EMBEDDING_DESCRIPTION_CHARS).trim();
-  return [
-    offer.title,
-    `Merchant: ${offer.merchant}`,
-    `Category: ${offer.category}`,
-    offer.discountLabel ? `Discount: ${offer.discountLabel}` : "",
-    `Bank: ${offer.bankDisplayName ?? offer.bank}`,
-    description ? description : "",
-  ]
-    .filter(Boolean)
-    .join("\n");
-}
+// The composed embedding input lives in the shared module so the eval, the
+// Stage 1 enrichment step and (later) query-time code embed the same text.
+export {
+  buildEmbeddingInput,
+  EMBEDDING_DESCRIPTION_CHARS,
+} from "../../../src/lib/ai/embeddingInput";
+import { buildEmbeddingInput } from "../../../src/lib/ai/embeddingInput";
 
 /** Lowercase alphanumeric tokens; Unicode letters (Sinhala/Tamil) are kept. */
 export function tokenize(text: string): string[] {

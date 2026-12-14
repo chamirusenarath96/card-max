@@ -124,9 +124,23 @@ export const OfferSchema = z.object({
    *                     enrichment (spec 044)
    * enrichmentStatus – tracks which offers still need (re-)processing without
    *                     blocking the main crawler upsert path
+   *
+   * Embedding version metadata (spec 087, Data Contract / AC17) — written with
+   * every vector; a change to model, dims, input version or input hash marks
+   * the vector stale. `embedding` itself is never returned by any API (AC14).
+   * embeddingModel        – profile id, e.g. "google/gemini-embedding-001"
+   * embeddingDims         – vector length; must equal the index's numDimensions
+   * embeddingInputVersion – version of buildEmbeddingInput()'s text format
+   * embeddingInputHash    – SHA-256 (hex) of the composed input text
+   * embeddedAt            – when the vector was written
    */
   semanticSummary: z.string().optional(),
   embedding: z.array(z.number()).optional(),
+  embeddingModel: z.string().optional(),
+  embeddingDims: z.number().int().positive().optional(),
+  embeddingInputVersion: z.number().int().positive().optional(),
+  embeddingInputHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  embeddedAt: z.coerce.date().optional(),
   applicableDates: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).optional(),
   enrichmentStatus: z.enum(["pending", "done", "failed"]).optional(),
 

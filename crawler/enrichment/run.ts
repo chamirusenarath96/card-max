@@ -7,6 +7,10 @@
  * from the crawl) or `"failed"` (retries from a prior enrichment run) — never
  * a full sweep of the collection, and it never re-scrapes (AC6).
  *
+ * After the enrichment pass it embeds new/changed active offers (spec 087
+ * Stage 1, `embedOffers.ts`). That step is isolated: any error there is logged
+ * and never changes this run's exit code.
+ *
  * Usage: npx tsx crawler/enrichment/run.ts
  */
 import dotenv from "dotenv";
@@ -16,6 +20,7 @@ dotenv.config();
 import mongoose from "mongoose";
 import { OfferModel } from "../../src/lib/models/offer.model";
 import { enrichOffer, type OfferForEnrichment } from "./enrichOffer";
+import { runEmbedding, type EmbeddingRunSummary } from "./embedOffers";
 import { pLimit } from "../utils/http";
 
 const CONCURRENCY = 3;
@@ -101,10 +106,19 @@ async function main(): Promise<void> {
 
   const summary = await runEnrichment();
 
+  // Spec 087 AC4: embedding trouble is logged, never fatal for this workflow.
+  let embedding: EmbeddingRunSummary | { error: string };
+  try {
+    embedding = await runEmbedding();
+  } catch (err) {
+    console.error("[embedding] Embedding step failed:", err);
+    embedding = { error: (err as Error)?.message ?? String(err) };
+  }
+
   await mongoose.disconnect();
 
   console.log(
-    JSON.stringify({ timestamp: new Date().toISOString(), ...summary }, null, 2)
+    JSON.stringify({ timestamp: new Date().toISOString(), ...summary, embedding }, null, 2)
   );
 
   // Per-offer enrichment failures are expected/retryable and must never fail

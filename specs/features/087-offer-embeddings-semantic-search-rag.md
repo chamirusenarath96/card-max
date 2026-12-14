@@ -6,6 +6,7 @@
 - [x] Spec drafted
 - [x] Spec reviewed (issue labelled `approved`)
 - [x] Implementation started — Stage 0 (research decision, eval set, eval script, RRF helper)
+- [x] Stage 1 — embedding profile module, embeddings + version metadata in enrichment, backfill script
 - [ ] Tests written
 - [ ] Done
 
@@ -130,10 +131,10 @@ For a model or dimension change, see §3 "Re-embedding without downtime".
   PR — see Architecture Decision §6)_
 - [x] AC2: The eval set has ≥ 20 labelled queries and the eval script prints
   recall@5 for keyword, vector and hybrid
-- [ ] AC3: After one enrichment run, every active offer has an `embedding` of
+- [x] AC3: After one enrichment run, every active offer has an `embedding` of
   the chosen dimension; an offer whose input text is unchanged is not
   re-embedded; a changed offer is re-embedded in the next run
-- [ ] AC4: An embedding provider error or quota exhaustion is logged and the
+- [x] AC4: An embedding provider error or quota exhaustion is logged and the
   enrichment run continues for remaining offers; the crawler workflow is
   never affected
 - [ ] AC5: `/api/offers/{id}/similar` never returns the source offer or an
@@ -159,10 +160,13 @@ For a model or dimension change, see §3 "Re-embedding without downtime".
   query) goes through one module whose model and dimension are constants; it
   has no fallback to any other embedding model or dimension. On failure it
   throws a typed error and the caller degrades (skip offer / keyword-only
-  search) (Stages 1, 4)
+  search) (Stages 1, 4) _(Stage 1 done: `src/lib/ai/embeddingProfile.ts`;
+  the query side lands with Stage 4)_
 - [ ] AC14: No API response, server component prop, or client payload ever
   contains `embedding` — every `Offer` query used by `src/` projects it out
   (Stages 1–5)
+  _(Stage 1 done: model `select: false` + `OFFER_PUBLIC_PROJECTION` in the
+  `$search` pipeline; re-check in each later stage)_
 - [ ] AC15: Query embeddings are cached by `(normalised query, model, dims)`
   with a TTL (e.g. a MongoDB TTL collection via a Mongoose model); a repeated
   query within the TTL makes no embedding call (Stage 4)
@@ -170,7 +174,7 @@ For a model or dimension change, see §3 "Re-embedding without downtime".
   results below a minimum similarity score (initial value chosen from the eval
   set and recorded in §4); a query with no result above it returns keyword
   results only (Stages 3–4)
-- [ ] AC17: Each stored vector carries `embeddingModel`, `embeddingDims`,
+- [x] AC17: Each stored vector carries `embeddingModel`, `embeddingDims`,
   `embeddingInputVersion`, `embeddingInputHash` and `embeddedAt`; a change to
   any of the first four marks the offer stale (Stage 1)
 - [ ] AC18: The eval script also reports MRR@10, and CI fails the Stage 4 PR
@@ -381,11 +385,28 @@ per IP via the existing Upstash limiter (start at 5 req/min/IP) plus a 503
   comes out below keyword, revisit RRF k and candidate depth before Stage 4
   (AC6).
 
+### Stage 1 implementation notes
+- Profile: `src/lib/ai/embeddingProfile.ts` (`EMBEDDING_PROFILE_ID`,
+  `EMBEDDING_DIMS`, `embedDocuments()`, `embedQuery()`, typed
+  `EmbeddingError` with codes `quota` / `provider` / `invalid_response` /
+  `config`). Input + hash + stale check: `src/lib/ai/embeddingInput.ts`
+  (`EMBEDDING_INPUT_VERSION = 1`); the eval re-exports the same builder.
+- Enrichment: `crawler/enrichment/embedOffers.ts` runs after the summary
+  pass in `crawler/enrichment/run.ts`, over non-expired offers only, batches of
+  100. A `quota`/`config` error stops embedding for the run; any other batch
+  failure is skipped and the remaining batches continue. Vector writes do not
+  touch `updatedAt`.
+- Backfill: `npm run backfill:embeddings` (`scripts/backfill-087-embeddings.ts`).
+  Not a `migrate-*.ts` script, because the CD `migrate` job runs without
+  `GEMINI_API_KEY`. The first enrichment run after deploy does the same work.
+- AC14: the Mongoose model marks `embedding` as `select: false`, and aggregate
+  pipelines spread `OFFER_PUBLIC_PROJECTION` (`src/lib/offers/projection.ts`).
+
 ### Stage tracker
 | Stage | Status |
 |---|---|
 | 0 — research decision, eval set + script, RRF helper | Done in this PR (vector/hybrid eval numbers deferred to Stage 1, see §6) |
-| 1 — embedding profile module, populate embeddings + version metadata, backfill | Not started |
+| 1 — embedding profile module, populate embeddings + version metadata, backfill | Code done (see notes above); merge gated on the §6 vector/hybrid eval numbers |
 | 2 — vector index + `$vectorSearch` helper (`numCandidates`, min score, embedding projection) | Not started |
 | 3 — semantic `/similar` | Not started |
 | 4 — hybrid `?q=` (uses `src/lib/search/hybrid.ts`) + query-embedding cache + eval CI gate | Not started |

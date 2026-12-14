@@ -392,6 +392,19 @@ describe("GET /api/offers", () => {
     expect(searchBody.index).toBe("offers_search");
   });
 
+  // Spec 087 AC14: the Atlas Search pipeline never ships vectors to clients
+  it("projects out embedding (and __v) in the $search aggregate pipeline", async () => {
+    mockAggregate
+      .mockResolvedValueOnce([makeOffer()])
+      .mockResolvedValueOnce([{ total: 1 }]);
+
+    await GET(makeRequest({ q: "pizza" }));
+
+    const pipeline = mockAggregate.mock.calls[0]![0] as Array<Record<string, unknown>>;
+    const project = pipeline.find((stage) => "$project" in stage)?.["$project"];
+    expect(project).toMatchObject({ __v: 0, embedding: 0, embedding_v2: 0 });
+  });
+
   // AC3: typo query uses fuzzy matching (terms ≥ 4 chars)
   // TODO: integration test needs real DB to verify Atlas Search fuzzy results
   it("includes fuzzy config in $search stage for terms of 4+ characters", async () => {

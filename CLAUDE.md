@@ -51,6 +51,10 @@ Next.js 16 (App Router) on Vercel
   └── /src/lib/models/      → Mongoose models (derived from Zod schema)
   └── /src/lib/search/hybrid.ts → reciprocal-rank fusion for hybrid keyword +
                                   vector search — spec 087
+  └── /src/lib/ai/embeddingProfile.ts → the one pinned embedding profile
+                                  (gemini-embedding-001 @ 768, no fallback) — spec 087
+  └── /src/lib/ai/embeddingInput.ts → embedding input text, hash, stale check — spec 087
+  └── /src/lib/offers/projection.ts → OFFER_PUBLIC_PROJECTION (never ship vectors) — spec 087
 
 Crawler (GitHub Actions daily cron)
   └── /crawler/scrapers/    → one scraper file per bank
@@ -68,6 +72,8 @@ Crawler (GitHub Actions daily cron)
                                           (Unlocker, Residential) and legacy
                                           WebScrapingAPI — spec 078
   └── /crawler/enrichment/  → AI enrichment (Gemini/Groq), separate workflow
+  └── /crawler/enrichment/embedOffers.ts → embeds new/changed offers after
+                                  enrichment (spec 087 Stage 1)
   └── /crawler/enrichment/eval/ → labelled semantic-search query set + recall@5
                                   eval script (keyword / vector / hybrid) — spec 087
   └── /crawler/run.ts       → entrypoint

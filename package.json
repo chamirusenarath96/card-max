@@ -15,6 +15,7 @@
     "crawler": "tsx crawler/run.ts",
     "enrich": "tsx crawler/enrichment/run.ts",
     "migrate": "tsx scripts/run-migrations.ts",
+    "backfill:embeddings": "tsx scripts/backfill-087-embeddings.ts",
     "smoke:scrapers": "tsx scripts/smoke-test-scrapers.ts"
   },
   "dependencies": {

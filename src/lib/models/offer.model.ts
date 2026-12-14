@@ -70,7 +70,14 @@ const OfferSchema = new Schema<Offer>(
 
     // AI-assisted enrichment (spec 044) — all optional, degrade to undefined
     semanticSummary: { type: String },
-    embedding: { type: [Number] },
+    // Spec 087 — `select: false` keeps vectors out of every find()/findById()
+    // by default (AC14); aggregate pipelines use OFFER_PUBLIC_PROJECTION.
+    embedding: { type: [Number], default: undefined, select: false },
+    embeddingModel: { type: String },
+    embeddingDims: { type: Number },
+    embeddingInputVersion: { type: Number },
+    embeddingInputHash: { type: String },
+    embeddedAt: { type: Date },
     applicableDates: { type: [String], default: undefined },
     enrichmentStatus: { type: String, enum: ["pending", "done", "failed"] },
   },
