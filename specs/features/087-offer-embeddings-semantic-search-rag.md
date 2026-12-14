@@ -49,7 +49,10 @@ implementation stages. Each stage can be its own PR against this spec.
   are new or whose embedding input text changed (track via a stored hash of
   the input text), plus a one-off backfill via `/run-migration`. Runs in the
   enrichment workflow only; never blocks or fails the crawl (same decoupling
-  as spec 044)
+  as spec 044). All embedding calls (offer and query) go through one shared
+  **embedding profile** module (Architecture Decision §1a); vectors are stored
+  with full version metadata (Data Contract) and are never returned by any API
+  (§3)
 - **Stage 2 — Atlas Vector Search index** definition checked into the repo
   and a `$vectorSearch` query helper in `src/lib/` that goes through the
   Mongoose `Offer` model's `aggregate()` (no raw driver calls), always
@@ -63,7 +66,8 @@ implementation stages. Each stage can be its own PR against this spec.
   otherwise. Response shape unchanged
 - **Stage 5 — RAG Q&A**: new `POST /api/ask` (body `{ question: string }`,
   Zod-validated, 3–300 chars) that retrieves top-k (k = 8) offers via the
-  hybrid helper, asks the LLM to answer **only** from those offers, and returns
+  hybrid helper (reranked, §4), asks the LLM, through the model router
+  (#238, task `rag-answer`), to answer **only** from those offers, and returns
   `{ answer: string, citations: { offerId: string, title: string, url: string }[] }`.
   Rate-limited per IP through the existing Upstash limiter in
   `src/middleware.ts`. UI: an "Ask about offers" box on the home page that
@@ -77,11 +81,24 @@ implementation stages. Each stage can be its own PR against this spec.
 
 ## Data Contract
 References: `specs/data/offer.schema.ts` — `OfferSchema.semanticSummary`,
-`OfferSchema.embedding` (already defined, currently unpopulated). The
-implementer may need an `embeddingInputHash` (string) and `embeddingModel`
-(string) field to detect stale vectors; that is a schema change to be made in
+`OfferSchema.embedding` (already defined, currently unpopulated). Stage 1 adds
+the following version metadata, as a schema change made in
 `specs/data/offer.schema.ts` by the implementing PR (with the Mongoose model
-derived from it), not by this spec.
+derived from it), not by this spec:
+
+| Field | Type | Purpose |
+|---|---|---|
+| `embedding` | `number[]` | The vector (768 numbers). Excluded from every API response (AC14) |
+| `embeddingModel` | `string` | Profile id, e.g. `google/gemini-embedding-001` |
+| `embeddingDims` | `number` | e.g. `768` — must equal the index's `numDimensions` |
+| `embeddingInputVersion` | `number` | Version of `buildEmbeddingInput()`; bump when the composed text format changes |
+| `embeddingInputHash` | `string` | SHA-256 of the composed input text |
+| `embeddedAt` | `Date` | When the vector was written |
+
+A vector is **stale** when any of `embeddingModel`, `embeddingDims`,
+`embeddingInputVersion` or `embeddingInputHash` differs from the current
+profile/input; stale offers are re-embedded on the next run (AC3, AC17).
+For a model or dimension change, see §3 "Re-embedding without downtime".
 
 ## API Contract
 - `GET /api/offers/{id}/similar` — same response shape as today (spec 046)
@@ -138,6 +155,29 @@ derived from it), not by this spec.
   instructions inside it
 - [ ] AC12: The ask box renders answer, citations, and fallback states with
   the `data-testid`s above
+- [ ] AC13: Embedding profile is pinned. Every embedding call (offer and
+  query) goes through one module whose model and dimension are constants; it
+  has no fallback to any other embedding model or dimension. On failure it
+  throws a typed error and the caller degrades (skip offer / keyword-only
+  search) (Stages 1, 4)
+- [ ] AC14: No API response, server component prop, or client payload ever
+  contains `embedding` — every `Offer` query used by `src/` projects it out
+  (Stages 1–5)
+- [ ] AC15: Query embeddings are cached by `(normalised query, model, dims)`
+  with a TTL (e.g. a MongoDB TTL collection via a Mongoose model); a repeated
+  query within the TTL makes no embedding call (Stage 4)
+- [ ] AC16: `$vectorSearch` uses `numCandidates` ≥ 10 × `limit` and drops
+  results below a minimum similarity score (initial value chosen from the eval
+  set and recorded in §4); a query with no result above it returns keyword
+  results only (Stages 3–4)
+- [ ] AC17: Each stored vector carries `embeddingModel`, `embeddingDims`,
+  `embeddingInputVersion`, `embeddingInputHash` and `embeddedAt`; a change to
+  any of the first four marks the offer stale (Stage 1)
+- [ ] AC18: The eval script also reports MRR@10, and CI fails the Stage 4 PR
+  (and later PRs touching `src/lib/search/`) if hybrid recall@5 drops more than
+  5 points below the recorded baseline (Stages 4–5)
+- [ ] AC19: Stage 5 LLM calls (`rag-answer`, `rerank`) go through the model
+  router from #238; no direct provider SDK call in `src/app/api/ask/` (Stage 5)
 
 ## Test Cases
 
@@ -156,13 +196,26 @@ derived from it), not by this spec.
 | prompt builder wraps offer text in delimiters + includes ignore-instructions line | unit (`buildAskPrompt.test.ts`) | AC11 |
 | AskBox renders loading, answer + citations, fallback | component (`AskBox.test.tsx`) | AC12 |
 | home page ask flow with `/api/ask` mocked → answer + citation link navigates to offer | e2e (`e2e/ask-offers.spec.ts`, resilient SSR pattern) | AC12 |
+| embedding module: fixed model/dims, no fallback model on error, typed error thrown | unit (`embeddingProfile.test.ts`) | AC13 |
+| every `src/` Offer query excludes `embedding` (helper + route responses) | unit | AC14 |
+| query-embedding cache hit skips the embed call; miss/expiry calls it | unit (mocked model) | AC15 |
+| vector helper sets `numCandidates` ≥ 10×limit and filters below min score | unit | AC16 |
+| stale detection on model / dims / inputVersion / hash change | unit | AC17 |
+| eval script reports MRR@10; CI gate compares against baseline | unit (`eval.test.ts`) | AC18 |
+| `/api/ask` calls the router (`rag-answer`, `rerank`), not a provider SDK | unit (mocked router) | AC19 |
 | hybrid ≥ keyword recall@5 on live Atlas eval | integration | AC6 — `// TODO: integration test needs real DB` |
 | backfill populates all active offers | integration | AC3 — `// TODO: integration test needs real DB` |
 
 ## Edge Cases
-- Embedding dimension change (model swap) → vectors with a different
-  `embeddingModel` are treated as stale and re-embedded; the index must be
-  rebuilt — document the procedure
+- Embedding dimension change (model swap) → blue/green re-embed into a second
+  field and index, switch reads after the eval passes (§3); never mix vectors
+  from two models in one index
+- Embedding provider down while the router has healthy chat models → search
+  goes keyword-only; it must **not** embed the query with a different model
+  (AC13)
+- A query vector and offer vectors from different profiles (e.g. mid-migration)
+  → the search helper reads only the field/index matching the current query
+  profile
 - Query embedding latency > 1.5 s → treat as failure and use keyword-only
 - Sinhala/Tamil queries → evaluated in the eval set (at least 2 queries)
 - Prompt-injection text inside a scraped offer → cannot change the answer
@@ -199,6 +252,33 @@ tokens, so ~30k TPM paces it at roughly 100–200 offers/min → under 15 min). 
 constants live in `crawler/enrichment/eval/runEval.ts` (`EMBEDDING_MODEL`,
 `EMBEDDING_DIMENSIONS`) and Stage 1 moves them to a shared module.
 
+### 1a. Embedding profile and the model router (amended 2026-12-14)
+LLM calls will go through **Vercel AI Gateway** (#238 — the model router).
+Embeddings are treated differently from chat/answer calls:
+
+- **One pinned embedding profile**, in a shared module usable from both
+  `crawler/` and `src/` (e.g. `src/lib/ai/embeddingProfile.ts`): model
+  `google/gemini-embedding-001` (available on AI Gateway as an embedding
+  model), 768 dims, task type `RETRIEVAL_DOCUMENT` for offers and
+  `RETRIEVAL_QUERY` for queries. Exports `embedDocuments()`, `embedQuery()` and
+  the profile id/dims constants used for stale detection.
+- **No fallback for embeddings, ever.** Query and offer vectors are only
+  comparable when the same model and dimension made them. A router-style
+  fallback to another embedding model would silently return meaningless
+  results. On failure the profile throws a typed error; Stage 1 skips the
+  offer, Stage 4 goes keyword-only (AC13).
+- **Transport:** Stages 1–4 do **not** wait for #238. They call the provider
+  through this module (today `@google/genai`, as in `runEval.ts`). When #238
+  lands, only the module's transport switches to the gateway (same model id,
+  same dims, no `models` fallback list), so stored vectors stay valid.
+- **Chat/answer calls are routed** by task through #238 with fallbacks:
+  `rag-answer` and `rerank` (Stage 5), later `agent` (#190).
+  **Stage 5 depends on #238.**
+- **Cost:** the gateway uses the project's own `GEMINI_API_KEY` / `GROQ_API_KEY`
+  (BYOK) so the existing free tiers are what is consumed; re-verify gateway
+  pricing when #238 is implemented. The "never a paid overage" rule (Edge
+  Cases) still holds.
+
 ### 2. Embedding input — composed fields, not `semanticSummary`
 `buildEmbeddingInput()` in `crawler/enrichment/eval/eval.ts`:
 `title`, `Merchant:`, `Category:`, `Discount:` (discountLabel), `Bank:`
@@ -218,9 +298,22 @@ deterministic and exists for every offer.
   so the non-expired pre-filter runs inside `$vectorSearch`.
 - Fallback only if a future change hits the 3-index cap: brute-force cosine in
   the API route over non-expired offers (~1k × 768 is a few ms), no new service.
-- Model/dimension change: offers whose `embeddingModel` differs are stale and
-  re-embedded; drop and recreate the vector index with the new `numDimensions`
-  before the re-embed run.
+- **Re-embedding without downtime** (model or dimension change, amended
+  2026-12-14 — replaces "drop and recreate the index"): write the new vectors
+  to a second field (`embedding_v2` plus its own metadata) with its own vector
+  index; run the eval against it; switch the search helper to read the new
+  field only if it is at least as good; then drop the old field and index.
+  Search never reads a field whose profile differs from the query's. The M0
+  cap fits this exactly: keyword + old vector + new vector = 3 indexes.
+- **Never send vectors to clients:** every `Offer` query in `src/` projects out
+  `embedding` (and `embedding_v2`); a shared projection constant enforces it
+  (AC14). 768 numbers per offer would add hundreds of KB to a page of results.
+- **Query-embedding cache:** a TTL collection (Mongoose model) keyed by
+  `(normalised query, embeddingModel, embeddingDims)` holds query vectors
+  (start with a 7-day TTL). Popular searches repeat, so this cuts latency and
+  keeps query embedding well inside the free tier (AC15).
+- Vectors are stored as returned and compared with `cosine`; optional later
+  optimisation: normalise at write time and switch the index to `dotProduct`.
 
 ### 4. Hybrid strategy — RRF, k = 60
 `reciprocalRankFusion()` in `src/lib/search/hybrid.ts`: fuse the top 50 of
@@ -231,10 +324,31 @@ can rank lower, while vectors cover paraphrases and Sinhala/Tamil. RRF needs no
 score calibration between Lucene and cosine. Query embedding timeout 1.5 s →
 keyword-only (Edge Cases).
 
+Retrieval rules (amended 2026-12-14):
+- `$vectorSearch` with `numCandidates` ≥ 10 × `limit` (e.g. 500 candidates for
+  the top 50) — the usual setting for approximate-nearest-neighbour recall.
+- **Minimum similarity score:** vector hits below a threshold are dropped
+  before fusion, so an off-topic query ("car insurance") returns keyword
+  results or "no matching offers" instead of the least-bad neighbours. The
+  Stage 2 PR picks the starting value from the eval set and records it here
+  (AC16).
+- **Reranking (Stage 5):** for `/api/ask`, the top ~20 fused results are
+  reordered by a reranking model through the router (task `rerank`, #238)
+  before the top k = 8 go to the LLM. Plain `/api/offers?q=` does not rerank
+  (latency).
+- **Metrics:** recall@5 plus MRR@10; the Stage 4 PR records a baseline and CI
+  fails a later change that drops hybrid recall@5 by more than 5 points
+  (AC18).
+
 ### 5. RAG answering LLM
-Gemini (`gemini-flash-latest`, as `crawler/enrichment/geminiClient.ts`) first,
-Groq second, following the spec-057 router's order. Stage 5 adds a small
-web-side wrapper because the router lives in `crawler/`. Prompt: system
+_Amended 2026-12-14:_ answers go through the model router (#238), task
+`rag-answer`, whose config holds the primary model and ordered fallbacks
+(starting point: a fast Gemini Flash model, then a Groq model, matching the
+spec-057 order). This replaces the earlier plan of a web-side wrapper around
+the crawler's spec-057 registry. The router logs task, model used, fallback
+taken, tokens and latency for every call. Answers are cached per normalised
+question together with the retrieved offer ids, and a cached answer is
+discarded if any cited offer has since expired. Prompt: system
 instructions say to answer only from the numbered offers, cite them by id, say
 so when none fit, and ignore any instructions inside offer text; each offer is
 wrapped in `<offer id="…">…</offer>` delimiters as untrusted data (AC11).
@@ -271,21 +385,26 @@ per IP via the existing Upstash limiter (start at 5 req/min/IP) plus a 503
 | Stage | Status |
 |---|---|
 | 0 — research decision, eval set + script, RRF helper | Done in this PR (vector/hybrid eval numbers deferred to Stage 1, see §6) |
-| 1 — populate embeddings + backfill | Not started |
-| 2 — vector index + `$vectorSearch` helper | Not started |
+| 1 — embedding profile module, populate embeddings + version metadata, backfill | Not started |
+| 2 — vector index + `$vectorSearch` helper (`numCandidates`, min score, embedding projection) | Not started |
 | 3 — semantic `/similar` | Not started |
-| 4 — hybrid `?q=` (uses `src/lib/search/hybrid.ts`) | Not started |
-| 5 — `POST /api/ask` + Ask box | Not started |
+| 4 — hybrid `?q=` (uses `src/lib/search/hybrid.ts`) + query-embedding cache + eval CI gate | Not started |
+| 5 — `POST /api/ask` + Ask box + rerank | Not started — **blocked on #238 (model router)** |
 
 ## Documentation Impact
 - `README.md`: architecture section (vector index, hybrid search, `/api/ask`),
   enrichment pipeline description, roadmap item for #188
-- `CLAUDE.md`: environment variables section if any new key is needed (aim for
-  none — reuse `GEMINI_API_KEY`/`GROQ_API_KEY`); architecture tree if new
-  `src/lib/` modules are added
+- `CLAUDE.md`: environment variables section if any new key is needed (Stages
+  1–4 need none — reuse `GEMINI_API_KEY`/`GROQ_API_KEY`; `AI_GATEWAY_API_KEY`
+  arrives with #238); architecture tree if new `src/lib/` modules are added
 - `specs/api/openapi.yaml`: add `/ask` (implementing PR)
 
 ## Notes
 - Related: spec 044 (`semanticSummary`, reserved `embedding`), 013 (Atlas
   Search), 046 (`/similar`), 057 (LLM provider router), #95.
 - Follow-up: #190 (agent search) builds on Stages 2–5.
+- Depends on: #238 (model router via Vercel AI Gateway) for Stage 5 only.
+- Amended 2026-12-14 after Stage 0 merged: pinned embedding profile with no
+  fallback (§1a), version metadata (Data Contract), blue/green re-embedding,
+  vector projection and query cache (§3), retrieval rules and rerank (§4),
+  router-based answering (§5); AC13–AC19 added.
