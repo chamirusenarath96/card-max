@@ -1,16 +1,30 @@
 /**
  * People's Bank scraper — unit tests
- * Spec: specs/features/011-new-banks.md
+ * Spec: specs/features/011-new-banks.md, specs/features/096-peoples-bank-fetch-timeouts.md
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-vi.mock("../utils/http", () => ({
-  fetchHtml: vi.fn(),
-  sleep: vi.fn(),
-}));
+vi.mock("../utils/http", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../utils/http")>();
+  return { ...actual, fetchHtml: vi.fn(), sleep: vi.fn() };
+});
 
-import { scrape, stripUiChrome } from "./peoples_bank";
-import { fetchHtml } from "../utils/http";
+import { scrape, stripUiChrome, isRetryableError, describeError, DEFAULT_LIMITS } from "./peoples_bank";
+import { fetchHtml, FetchTimeoutError } from "../utils/http";
+
+/**
+ * Route fetchHtml by URL substring (spec 096): listings are now all fetched
+ * before any detail page, so call-order mocks no longer line up with pages.
+ * Unmatched URLs get the "No Promotions Available" page.
+ */
+function mockPages(pages: Record<string, string | Error>): void {
+  vi.mocked(fetchHtml).mockImplementation(async (url: string) => {
+    const hit = Object.entries(pages).find(([fragment]) => url.includes(fragment));
+    if (!hit) return NO_PROMOTIONS_HTML;
+    if (hit[1] instanceof Error) throw hit[1];
+    return hit[1];
+  });
+}
 
 // ── HTML fixtures ────────────────────────────────────────────────────────────
 
@@ -637,9 +651,10 @@ describe("peoples_bank scraper", () => {
   // spec 054 / issue #96 — detail-page validity date extraction
   describe("detail-page validity fetch (spec 054 / issue #96)", () => {
     it("fetches detail page and extracts validUntil when listing pass has no date (AC1, AC2)", async () => {
-      vi.mocked(fetchHtml).mockResolvedValueOnce(SINGLE_OFFER_CARD_NO_DATE_HTML);
-      vi.mocked(fetchHtml).mockResolvedValueOnce(DETAIL_PAGE_VALIDITY_HTML);
-      vi.mocked(fetchHtml).mockResolvedValue(NO_PROMOTIONS_HTML);
+      mockPages({
+        "promotion-category/restaurants": SINGLE_OFFER_CARD_NO_DATE_HTML,
+        "promotion/keells-30-off-credit/": DETAIL_PAGE_VALIDITY_HTML,
+      });
 
       const offers = await scrape();
 
@@ -651,15 +666,16 @@ describe("peoples_bank scraper", () => {
       expect(keells!.validUntil!.getDate()).toBe(31);
 
       // Detail page was fetched using the offer's sourceUrl
-      expect(fetchHtml).toHaveBeenCalledWith(
+      expect(vi.mocked(fetchHtml).mock.calls.map((c) => c[0])).toContain(
         "https://www.peoplesbank.lk/promotion/keells-30-off-credit/",
       );
     });
 
     it("appends parenthesised condition text to description (AC3)", async () => {
-      vi.mocked(fetchHtml).mockResolvedValueOnce(SINGLE_OFFER_CARD_NO_DATE_HTML);
-      vi.mocked(fetchHtml).mockResolvedValueOnce(DETAIL_PAGE_VALIDITY_HTML);
-      vi.mocked(fetchHtml).mockResolvedValue(NO_PROMOTIONS_HTML);
+      mockPages({
+        "promotion-category/restaurants": SINGLE_OFFER_CARD_NO_DATE_HTML,
+        "promotion/keells-30-off-credit/": DETAIL_PAGE_VALIDITY_HTML,
+      });
 
       const offers = await scrape();
 
@@ -668,9 +684,10 @@ describe("peoples_bank scraper", () => {
     });
 
     it("leaves description unchanged when the validity line has no condition (edge case)", async () => {
-      vi.mocked(fetchHtml).mockResolvedValueOnce(SINGLE_OFFER_CARD_NO_DATE_HTML);
-      vi.mocked(fetchHtml).mockResolvedValueOnce(DETAIL_PAGE_VALIDITY_NO_CONDITION_HTML);
-      vi.mocked(fetchHtml).mockResolvedValue(NO_PROMOTIONS_HTML);
+      mockPages({
+        "promotion-category/restaurants": SINGLE_OFFER_CARD_NO_DATE_HTML,
+        "promotion/keells-30-off-credit/": DETAIL_PAGE_VALIDITY_NO_CONDITION_HTML,
+      });
 
       const offers = await scrape();
 
@@ -700,9 +717,10 @@ describe("peoples_bank scraper", () => {
     });
 
     it("detail page with no validity line leaves validUntil undefined (AC5)", async () => {
-      vi.mocked(fetchHtml).mockResolvedValueOnce(SINGLE_OFFER_CARD_NO_DATE_HTML);
-      vi.mocked(fetchHtml).mockResolvedValueOnce(DETAIL_PAGE_NO_VALIDITY_HTML);
-      vi.mocked(fetchHtml).mockResolvedValue(NO_PROMOTIONS_HTML);
+      mockPages({
+        "promotion-category/restaurants": SINGLE_OFFER_CARD_NO_DATE_HTML,
+        "promotion/keells-30-off-credit/": DETAIL_PAGE_NO_VALIDITY_HTML,
+      });
 
       const offers = await scrape();
 
@@ -712,9 +730,10 @@ describe("peoples_bank scraper", () => {
     });
 
     it("detail-page fetch failure is caught and offer still returned with other fields (AC6)", async () => {
-      vi.mocked(fetchHtml).mockResolvedValueOnce(SINGLE_OFFER_CARD_NO_DATE_HTML);
-      vi.mocked(fetchHtml).mockRejectedValueOnce(new Error("HTTP 500"));
-      vi.mocked(fetchHtml).mockResolvedValue(NO_PROMOTIONS_HTML);
+      mockPages({
+        "promotion-category/restaurants": SINGLE_OFFER_CARD_NO_DATE_HTML,
+        "promotion/keells-30-off-credit/": new Error("HTTP 500"),
+      });
 
       const offers = await scrape();
 
@@ -776,5 +795,199 @@ describe("peoples_bank scraper — structured descriptions (spec 090)", () => {
 
     expect(arpico!.description!.length).toBeGreaterThan(300);
     expect(arpico!.description!.length).toBeLessThanOrEqual(2000);
+  });
+});
+
+// ── Spec 096 / issue #225: request timeouts, retries, bounded detail phase ──
+
+/** A listing page with `n` undated offers, each linking to its own detail page. */
+function manyUndatedOffersHtml(n: number, prefix = "merchant"): string {
+  const cards = Array.from({ length: n }, (_, i) => `
+  <article class="offer-card">
+    <div class="discount-badge">${10 + i}%</div>
+    <div class="offer-image"><a href="https://www.peoplesbank.lk/promotion/${prefix}-${i}/"><img src="https://www.peoplesbank.lk/${i}.jpg" alt="" /></a></div>
+    <div class="card-content">
+      <div class="promo-short fw-medium">${prefix} ${i}</div>
+      <div class="meta"><span class="merchant-name">Discount on all items</span></div>
+    </div>
+  </article>`).join("");
+  return `<!DOCTYPE html><html><body><section>${cards}</section></body></html>`;
+}
+
+const calledUrls = () => vi.mocked(fetchHtml).mock.calls.map((c) => c[0]);
+const isDetailUrl = (u: string) => u.includes("/promotion/") && !u.includes("promotion-category");
+
+describe("peoples_bank scraper — request limits (spec 096 / issue #225)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  it("fetches every category listing before any detail page (AC2)", async () => {
+    mockPages({ "promotion-category/restaurants": SINGLE_OFFER_CARD_NO_DATE_HTML });
+
+    await scrape();
+
+    const urls = calledUrls();
+    const firstDetail = urls.findIndex(isDetailUrl);
+    const lastListing = urls.map((u) => !isDetailUrl(u)).lastIndexOf(true);
+    expect(firstDetail).toBeGreaterThan(-1);
+    expect(lastListing).toBe(7); // all 8 categories first
+    expect(firstDetail).toBeGreaterThan(lastListing);
+  });
+
+  it("passes the category and detail timeouts to fetchHtml (AC3)", async () => {
+    mockPages({ "promotion-category/restaurants": SINGLE_OFFER_CARD_NO_DATE_HTML });
+
+    await scrape();
+
+    const calls = vi.mocked(fetchHtml).mock.calls;
+    const listing = calls.find((c) => c[0].includes("promotion-category/restaurants"));
+    const detail = calls.find((c) => isDetailUrl(c[0]));
+    expect(listing?.[2]).toEqual({ timeoutMs: DEFAULT_LIMITS.categoryTimeoutMs });
+    expect(detail?.[2]).toEqual({ timeoutMs: DEFAULT_LIMITS.detailTimeoutMs });
+  });
+
+  it("retries a category after a timeout and keeps its offers (AC4)", async () => {
+    let restaurantCalls = 0;
+    vi.mocked(fetchHtml).mockImplementation(async (url: string) => {
+      if (url.includes("promotion-category/restaurants")) {
+        restaurantCalls++;
+        if (restaurantCalls === 1) throw new FetchTimeoutError(url, 30_000);
+        return OFFER_CARD_HTML;
+      }
+      return NO_PROMOTIONS_HTML;
+    });
+
+    const offers = await scrape();
+
+    expect(restaurantCalls).toBe(2);
+    expect(offers.find((o) => o.merchant === "Keells")).toBeDefined();
+  });
+
+  it("retries 'fetch failed' up to categoryMaxAttempts with linear backoff (AC4)", async () => {
+    const { sleep } = await import("../utils/http");
+    mockPages({ "promotion-category/travel": new TypeError("fetch failed") });
+
+    await scrape();
+
+    const travelCalls = calledUrls().filter((u) => u.includes("promotion-category/travel"));
+    expect(travelCalls).toHaveLength(DEFAULT_LIMITS.categoryMaxAttempts);
+    const sleeps = vi.mocked(sleep).mock.calls.map((c) => c[0]);
+    expect(sleeps).toContain(DEFAULT_LIMITS.categoryRetryBackoffMs);
+    expect(sleeps).toContain(DEFAULT_LIMITS.categoryRetryBackoffMs * 2);
+  });
+
+  it("does not retry a non-transient HTTP 404 (AC5)", async () => {
+    mockPages({ "promotion-category/travel": new Error("HTTP 404 fetching x") });
+
+    await scrape();
+
+    expect(calledUrls().filter((u) => u.includes("promotion-category/travel"))).toHaveLength(1);
+  });
+
+  it("regression: 5 categories fail with 'fetch failed' → partial offers, warning names them, no throw (AC6, AC10)", async () => {
+    const failing = ["online-stores", "home-care-electronics", "travel", "auto-mobile", "installments"];
+    mockPages({
+      "promotion-category/restaurants": OFFER_CARD_HTML,
+      ...Object.fromEntries(failing.map((s) => [`/${s}/`, new TypeError("fetch failed")])),
+    });
+
+    const offers = await scrape();
+
+    expect(offers.map((o) => o.merchant)).toEqual(expect.arrayContaining(["Keells", "Softlogic Glomark"]));
+    const warnings = vi.mocked(console.warn).mock.calls.map((c) => String(c[0]));
+    const summary = warnings.find((w) => w.includes("categories failed"));
+    expect(summary).toContain("5/8");
+    failing.forEach((s) => expect(summary).toContain(s));
+  });
+
+  it("stops detail-page enrichment after N consecutive failures and still returns every offer (AC7)", async () => {
+    mockPages({
+      "promotion-category/restaurants": manyUndatedOffersHtml(6),
+      "/promotion/merchant-": new TypeError("fetch failed"),
+    });
+
+    const offers = await scrape();
+
+    expect(calledUrls().filter(isDetailUrl)).toHaveLength(DEFAULT_LIMITS.detailMaxConsecutiveFailures);
+    expect(offers.filter((o) => o.merchant.startsWith("merchant"))).toHaveLength(6);
+    const warnings = vi.mocked(console.warn).mock.calls.map((c) => String(c[0]));
+    expect(warnings.some((w) => w.includes("stopped detail-page enrichment early"))).toBe(true);
+  });
+
+  it("a successful detail fetch resets the consecutive-failure counter (AC7)", async () => {
+    vi.mocked(fetchHtml).mockImplementation(async (url: string) => {
+      if (url.includes("promotion-category/restaurants")) return manyUndatedOffersHtml(6);
+      const m = url.match(/merchant-(\d+)/);
+      if (m) {
+        if (Number(m[1]) === 2) return "<html><body>ok</body></html>";
+        throw new TypeError("fetch failed");
+      }
+      return NO_PROMOTIONS_HTML;
+    });
+
+    await scrape();
+
+    // fail, fail, ok (reset), fail, fail, fail → stops; all 6 tried
+    expect(calledUrls().filter(isDetailUrl)).toHaveLength(6);
+  });
+
+  it("skips detail pages once the time budget is spent (AC8)", async () => {
+    mockPages({ "promotion-category/restaurants": manyUndatedOffersHtml(4) });
+
+    const offers = await scrape({ detailBudgetMs: 0 });
+
+    expect(calledUrls().filter(isDetailUrl)).toHaveLength(0);
+    expect(offers.filter((o) => o.merchant.startsWith("merchant"))).toHaveLength(4);
+  });
+
+  it("logs URL and latency for each category and detail fetch (AC9)", async () => {
+    mockPages({ "promotion-category/restaurants": SINGLE_OFFER_CARD_NO_DATE_HTML });
+
+    await scrape();
+
+    const logs = vi.mocked(console.log).mock.calls.map((c) => String(c[0]));
+    expect(logs.some((l) => /category promotion-category\/restaurants \S+restaurants\S* ok in \d+ms/.test(l))).toBe(true);
+    expect(logs.some((l) => /detail \S+keells-30-off-credit\/ ok in \d+ms/.test(l))).toBe(true);
+    expect(logs.some((l) => /detail pages: 1 ok, 0 failed, 0 skipped of 1/.test(l))).toBe(true);
+  });
+
+  it("logs the undici cause code on a failed fetch (AC9)", async () => {
+    const err = new TypeError("fetch failed");
+    (err as Error & { cause?: unknown }).cause = Object.assign(new Error("other side closed"), { code: "UND_ERR_SOCKET" });
+    mockPages({ "promotion-category/travel": err });
+
+    await scrape();
+
+    const errors = vi.mocked(console.error).mock.calls.map((c) => c.map(String).join(" "));
+    expect(errors.some((e) => e.includes("travel") && e.includes("fetch failed (cause: UND_ERR_SOCKET)"))).toBe(true);
+  });
+
+  describe("isRetryableError (AC4, AC5)", () => {
+    it.each([
+      [new FetchTimeoutError("u", 1), true],
+      [new TypeError("fetch failed"), true],
+      [new Error("HTTP 503 fetching u"), true],
+      [new Error("HTTP 429 fetching u"), true],
+      [new Error("HTTP 404 fetching u"), false],
+      [new Error("HTTP 403 fetching u"), false],
+    ])("%s → %s", (err, expected) => {
+      expect(isRetryableError(err)).toBe(expected);
+    });
+  });
+
+  describe("describeError (AC9)", () => {
+    it("uses the cause message when there is no code", () => {
+      const err = new TypeError("fetch failed");
+      (err as Error & { cause?: unknown }).cause = new Error("getaddrinfo ENOTFOUND");
+      expect(describeError(err)).toBe("fetch failed (cause: getaddrinfo ENOTFOUND)");
+    });
+    it("returns the plain message without a cause, and stringifies non-errors", () => {
+      expect(describeError(new Error("HTTP 500"))).toBe("HTTP 500");
+      expect(describeError("boom")).toBe("boom");
+    });
   });
 });

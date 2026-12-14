@@ -1,6 +1,7 @@
 /**
  * People's Bank (peoplesbank.lk) credit card offer scraper
  * Spec: specs/features/011-new-banks.md
+ * Request limits / timing: specs/features/096-peoples-bank-fetch-timeouts.md
  *
  * Strategy: Iterate over credit card category pages at
  * /promotion-category/{slug}/?cardType=credit_card and parse
@@ -18,7 +19,7 @@
  * Returns [] on any error without throwing.
  */
 import { ScrapedOfferSchema, type ScrapedOffer } from "../../specs/data/offer.schema";
-import { fetchHtml, sleep } from "../utils/http";
+import { fetchHtml, FetchTimeoutError, sleep } from "../utils/http";
 import { parseDiscount } from "../utils/parseDiscount";
 import { htmlToStructuredText } from "../utils/htmlText";
 import { truncateDescription } from "../utils/truncate";
@@ -83,15 +84,60 @@ export const KNOWN_NAV_HEADINGS = new Set([
   "sitemap",
 ]);
 
-export async function scrape(): Promise<ScrapedOffer[]> {
+/**
+ * Request limits (spec 096 / issue #225). A run on 2026-12-10 spent ~27 minutes
+ * in this scraper: detail-page fetches ran sequentially *between* category
+ * listings at ~9s each, then the site started dropping connections and the
+ * last 5 categories failed outright. These limits bound the scraper's share of
+ * the crawler job and make sure every listing page is tried before any
+ * optional detail-page work.
+ */
+export interface PeoplesBankLimits {
+  /** Per-request timeout for a category listing page. */
+  categoryTimeoutMs: number;
+  /** Total attempts per category listing page (1 = no retry). */
+  categoryMaxAttempts: number;
+  /** Backoff before retry N is `categoryRetryBackoffMs * N`. */
+  categoryRetryBackoffMs: number;
+  /** Per-request timeout for an offer detail page. */
+  detailTimeoutMs: number;
+  /** Stop all detail-page enrichment after this many consecutive failures. */
+  detailMaxConsecutiveFailures: number;
+  /** Total wall-clock budget for the detail-page enrichment phase. */
+  detailBudgetMs: number;
+}
+
+export const DEFAULT_LIMITS: PeoplesBankLimits = {
+  categoryTimeoutMs: 30_000,
+  categoryMaxAttempts: 3,
+  categoryRetryBackoffMs: 3_000,
+  detailTimeoutMs: 15_000,
+  detailMaxConsecutiveFailures: 3,
+  detailBudgetMs: 6 * 60_000,
+};
+
+/** Log a request taking longer than this as SLOW so a stall names its URL. */
+const SLOW_REQUEST_MS = 10_000;
+
+interface ListedOffer {
+  raw: Partial<ScrapedOffer>;
+  listingUrl: string;
+}
+
+export async function scrape(overrides: Partial<PeoplesBankLimits> = {}): Promise<ScrapedOffer[]> {
+  const limits: PeoplesBankLimits = { ...DEFAULT_LIMITS, ...overrides };
+  const scrapeStart = Date.now();
   console.log("[peoples_bank] Starting scrape…");
-  const allOffers: ScrapedOffer[] = [];
+
+  // ── Phase 1: every category listing page (with retry) ──────────────────────
+  const listed: ListedOffer[] = [];
   const seenTitles = new Set<string>();
+  const failedCategories: string[] = [];
 
   for (const { slug, defaultCategory } of CATEGORIES) {
     const url = `${BASE_URL}/${slug}/?cardType=credit_card`;
     try {
-      const html = await fetchHtml(url);
+      const html = await fetchCategoryWithRetry(url, slug, limits);
       const parsed = parseOfferCards(html, url, defaultCategory);
       console.log(`[peoples_bank] ${slug}: found ${parsed.length} offers`);
 
@@ -99,27 +145,119 @@ export async function scrape(): Promise<ScrapedOffer[]> {
         const key = `${raw.merchant}|${raw.title}`;
         if (seenTitles.has(key)) continue;
         seenTitles.add(key);
-
-        if (!raw.validUntil && isFetchableDetailUrl(raw.sourceUrl, url)) {
-          await enrichWithDetailPageValidity(raw);
-        }
-
-        const result = ScrapedOfferSchema.safeParse(raw);
-        if (result.success) {
-          allOffers.push(result.data);
-        } else {
-          console.warn("[peoples_bank] Offer failed validation:", result.error.flatten());
-        }
+        listed.push({ raw, listingUrl: url });
       }
     } catch (err) {
-      console.error(`[peoples_bank] Failed to scrape "${slug}":`, (err as Error).message);
+      failedCategories.push(slug);
+      console.error(`[peoples_bank] Failed to scrape "${slug}":`, describeError(err));
     }
 
     await sleep(1000);
   }
 
-  console.log(`[peoples_bank] Scraped ${allOffers.length} valid offers`);
+  // ── Phase 2: optional detail-page validity enrichment (bounded) ────────────
+  await enrichDetailPages(listed, limits);
+
+  // ── Validate ────────────────────────────────────────────────────────────────
+  const allOffers: ScrapedOffer[] = [];
+  for (const { raw } of listed) {
+    const result = ScrapedOfferSchema.safeParse(raw);
+    if (result.success) {
+      allOffers.push(result.data);
+    } else {
+      console.warn("[peoples_bank] Offer failed validation:", result.error.flatten());
+    }
+  }
+
+  if (failedCategories.length > 0) {
+    console.warn(
+      `[peoples_bank] WARNING: ${failedCategories.length}/${CATEGORIES.length} categories failed after ` +
+        `${limits.categoryMaxAttempts} attempt(s): ${failedCategories.join(", ")}`,
+    );
+  }
+  console.log(
+    `[peoples_bank] Scraped ${allOffers.length} valid offers in ${Date.now() - scrapeStart}ms`,
+  );
   return allOffers;
+}
+
+/**
+ * Fetch one category listing page, retrying transient failures (timeouts,
+ * network errors, HTTP 429/5xx) with linear backoff — the spec 038 pattern.
+ * Non-transient failures (e.g. HTTP 404) throw immediately.
+ */
+async function fetchCategoryWithRetry(
+  url: string,
+  slug: string,
+  limits: PeoplesBankLimits,
+): Promise<string> {
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= limits.categoryMaxAttempts; attempt++) {
+    try {
+      return await timedFetch(url, `category ${slug}`, limits.categoryTimeoutMs);
+    } catch (err) {
+      lastErr = err;
+      if (!isRetryableError(err) || attempt === limits.categoryMaxAttempts) break;
+      const backoff = limits.categoryRetryBackoffMs * attempt;
+      console.warn(
+        `[peoples_bank] category ${slug} attempt ${attempt}/${limits.categoryMaxAttempts} failed ` +
+          `(${describeError(err)}), retrying in ${backoff}ms…`,
+      );
+      await sleep(backoff);
+    }
+  }
+  throw lastErr;
+}
+
+/**
+ * Fetch each listed offer's own detail page to recover a `Validity: Till …`
+ * line when the listing pass found no `validUntil`. Runs strictly after all
+ * listings, sequentially, and stops early when the wall-clock budget is spent
+ * or the site fails `detailMaxConsecutiveFailures` times in a row. Skipped
+ * offers keep their other fields; spec 084's date normalisation fills the gap.
+ */
+async function enrichDetailPages(listed: ListedOffer[], limits: PeoplesBankLimits): Promise<void> {
+  const candidates = listed.filter(
+    ({ raw, listingUrl }) => !raw.validUntil && isFetchableDetailUrl(raw.sourceUrl, listingUrl),
+  );
+  if (candidates.length === 0) return;
+
+  const phaseStart = Date.now();
+  let consecutiveFailures = 0;
+  let fetched = 0;
+  let failed = 0;
+  let stopReason: string | undefined;
+
+  for (const { raw } of candidates) {
+    if (Date.now() - phaseStart >= limits.detailBudgetMs) {
+      stopReason = `time budget of ${limits.detailBudgetMs}ms exhausted`;
+      break;
+    }
+    if (consecutiveFailures >= limits.detailMaxConsecutiveFailures) {
+      stopReason = `${consecutiveFailures} consecutive detail-page failures`;
+      break;
+    }
+
+    fetched++;
+    if (await enrichWithDetailPageValidity(raw, limits)) {
+      consecutiveFailures = 0;
+    } else {
+      consecutiveFailures++;
+      failed++;
+    }
+  }
+
+  const skipped = candidates.length - fetched;
+  console.log(
+    `[peoples_bank] detail pages: ${fetched - failed} ok, ${failed} failed, ${skipped} skipped ` +
+      `of ${candidates.length} in ${Date.now() - phaseStart}ms`,
+  );
+  if (stopReason) {
+    console.warn(
+      `[peoples_bank] WARNING: stopped detail-page enrichment early (${stopReason}); ` +
+        `${skipped} offer(s) kept without a detail-page validity date`,
+    );
+  }
 }
 
 /** True when `sourceUrl` is a distinct, fetchable detail page (not the listing page itself). */
@@ -132,10 +270,14 @@ function isFetchableDetailUrl(sourceUrl: string | undefined, listingUrl: string)
  * <date> ((<condition>))` line when the listing-page pass didn't yield a date.
  * Mutates `raw` in place; any fetch/parse failure is caught and logged so the
  * offer's other fields still make it through unaffected (AC6).
+ * Returns false when the fetch failed.
  */
-async function enrichWithDetailPageValidity(raw: Partial<ScrapedOffer>): Promise<void> {
+async function enrichWithDetailPageValidity(
+  raw: Partial<ScrapedOffer>,
+  limits: PeoplesBankLimits,
+): Promise<boolean> {
   try {
-    const html = await fetchHtml(raw.sourceUrl!);
+    const html = await timedFetch(raw.sourceUrl!, "detail", limits.detailTimeoutMs);
     const text = cleanText(preprocessHtml(html));
     const { validUntil, condition } = extractDates(text);
 
@@ -144,12 +286,55 @@ async function enrichWithDetailPageValidity(raw: Partial<ScrapedOffer>): Promise
       // Spec 083: truncate *after* the condition is appended so the combined text stays ≤ 2000
       raw.description = truncateDescription(raw.description ? `${raw.description} (${condition})` : `(${condition})`);
     }
+    return true;
+  } catch (err) {
+    console.warn(`[peoples_bank] Detail-page fetch failed for ${raw.sourceUrl}:`, describeError(err));
+    return false;
+  }
+}
+
+/**
+ * `fetchHtml` with a per-request timeout and latency logging, so a slow
+ * request is named in the log instead of showing up as an unexplained gap.
+ */
+async function timedFetch(url: string, label: string, timeoutMs: number): Promise<string> {
+  const started = Date.now();
+  try {
+    const html = await fetchHtml(url, undefined, { timeoutMs });
+    const ms = Date.now() - started;
+    const slow = ms >= SLOW_REQUEST_MS ? " SLOW" : "";
+    console.log(`[peoples_bank] ${label} ${url} ok in ${ms}ms${slow}`);
+    return html;
   } catch (err) {
     console.warn(
-      `[peoples_bank] Detail-page fetch failed for ${raw.sourceUrl}:`,
-      (err as Error).message,
+      `[peoples_bank] ${label} ${url} failed after ${Date.now() - started}ms: ${describeError(err)}`,
     );
+    throw err;
   }
+}
+
+/** Timeouts, network-level failures and HTTP 429/5xx are worth retrying; other HTTP errors are not. */
+export function isRetryableError(err: unknown): boolean {
+  if (err instanceof FetchTimeoutError) return true;
+  const msg = err instanceof Error ? err.message : String(err);
+  const http = msg.match(/^HTTP (\d{3})\b/);
+  if (!http) return true; // undici "fetch failed", ECONNRESET, etc.
+  const status = Number(http[1]);
+  return status === 429 || status >= 500;
+}
+
+/**
+ * Error message plus undici's `cause` code — "fetch failed" alone (all the
+ * 2026-12-10 log showed) does not say whether it was a reset, DNS or timeout.
+ */
+export function describeError(err: unknown): string {
+  if (!(err instanceof Error)) return String(err);
+  const cause = (err as Error & { cause?: unknown }).cause;
+  if (cause instanceof Error) {
+    const code = (cause as Error & { code?: string }).code;
+    return `${err.message} (cause: ${code ?? cause.message})`;
+  }
+  return err.message;
 }
 
 // ── Parsers ──────────────────────────────────────────────────────────────────
