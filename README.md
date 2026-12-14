@@ -373,8 +373,21 @@ URLs, extracts offer blocks with regex, and handles both `<img>` tags and CSS
 **Image resolution chain (display time):** When no scraped `merchantLogoUrl` is stored,
 `OfferImage.tsx` falls back to Google's favicon service (`google.com/s2/favicons?domain=...`)
 via `buildFaviconFallbackUrl` using the `MERCHANT_DOMAINS` map in `crawler/utils/logo.ts`
-(40+ curated Sri Lankan merchant domains). If that also fails, a gradient icon with the
-category symbol and merchant name is shown. Bank-hosted `merchantLogoUrl` images render with
+(40+ curated Sri Lankan merchant domains). If that also fails, a deterministic **merchant
+monogram placeholder** (`MerchantPlaceholder.tsx`, spec 086) is shown: up to 2 initials on a
+colour hashed from the normalised merchant name, a small category icon badge, and the merchant
+and bank names — no network call, identical on every render.
+
+**Image resolution (scrape time, spec 086):** `crawler/utils/enrichMerchantImages.ts` runs
+between date normalisation and upsert. For offers the scraper returned with no image it calls
+`resolveMerchantImage()` (favicon → Brandfetch, 40 calls/run budget) once per distinct merchant
+per run and stores the result; a scraped URL is never replaced, and resolver failures are logged
+without affecting the bank's run status.
+
+**Image coverage audit:** `npx tsx scripts/image-coverage-report.ts` (read-only) prints, per bank,
+active offers with no image / a broken image URL, broken down by cause
+(`bank_publishes_none`, `no_url_scraped`, `url_broken`, `generic_site_image`), and writes
+`image-coverage-report.json` (gitignored). Bank-hosted `merchantLogoUrl` images render with
 `referrerPolicy="no-referrer"` so bank hotlink-protection doesn't block them (#97).
 
 ### Crawler Pipeline
@@ -555,7 +568,7 @@ interface Offer {
           | "groceries" | "entertainment" | "wellness" | "healthcare"
           | "installments" | "online" | "other";
   merchant: string;
-  merchantLogoUrl?: string;   // scraped URL → Google favicons → category icon fallback
+  merchantLogoUrl?: string;   // scraped/resolved URL → Google favicons → merchant monogram placeholder
 
   // Required since spec 084. A calendar day is stored as UTC midnight; validUntil
   // is inclusive. When the bank gives no date the crawler's fallback rule fills it:
@@ -687,7 +700,8 @@ src/
     │   ├── OfferCardCompact.tsx  Compact card variant — same fields, smaller typography; links to /offers/:id (spec 049)
     │   ├── OfferCardExpanded.tsx Expanded card variant — full description + side-by-side layout; links to /offers/:id (spec 049)
     │   ├── offer-card-shared.ts  Shared helpers: getBadgeLabel, getExpiryInfo, formatValidityPeriod
-    │   └── OfferImage.tsx        3-stage image fallback (scraped → Google favicons → icon), `referrerPolicy="no-referrer"` to avoid bank hotlink-protection failures
+    │   ├── MerchantPlaceholder.tsx  Deterministic merchant monogram (initials + hashed colour + category badge) — spec 086
+    │   └── OfferImage.tsx        3-stage image fallback (scraped → Google favicons → `MerchantPlaceholder` monogram, spec 086), `referrerPolicy="no-referrer"` to avoid bank hotlink-protection failures
     ├── offers/
     │   └── OfferDetailView.tsx   Offer detail page layout — merchant, discount, validity, "View Original Offer" CTA, Similar Offers grid (spec 046)
     ├── feedback/
@@ -1560,7 +1574,7 @@ sequenceDiagram
 
 #### 🧭 Next up (open issues)
 
-- [ ] **Merchant-based placeholder images + why scraped offers lack images ([#187](https://github.com/chamirusenarath96/card-max/issues/187))** — many offers fall back to a generic category icon. Find out why first: the crawler never calls `resolveMerchantImage()` in `crawler/utils/logo.ts`, AmEx stores no image by design, the favicon fallback only covers ~40 curated merchants, and bank image URLs can be hotlink-blocked or go stale. Then generate a placeholder specific to each shop (e.g. a deterministic monogram plus category badge) when no real image exists
+- [x] **Merchant-based placeholder images + why scraped offers lack images ([#187](https://github.com/chamirusenarath96/card-max/issues/187))** — many offers fall back to a generic category icon. Find out why first: the crawler never calls `resolveMerchantImage()` in `crawler/utils/logo.ts`, AmEx stores no image by design, the favicon fallback only covers ~40 curated merchants, and bank image URLs can be hotlink-blocked or go stale. Then generate a placeholder specific to each shop (e.g. a deterministic monogram plus category badge) when no real image exists
 - [ ] **Vector embeddings, similarity search and RAG for offers ([#188](https://github.com/chamirusenarath96/card-max/issues/188))** — research then build: populate the `embedding` field reserved by spec 044, index it with Atlas Vector Search, upgrade `/api/offers/:id/similar` from category-only to semantic nearest-neighbour, add hybrid keyword + vector search to `/api/offers?q=`, and a RAG "ask about offers" endpoint that answers only from retrieved, non-expired offers with citations
 - [ ] **AI agent-based search in the web app ([#190](https://github.com/chamirusenarath96/card-max/issues/190))** — *after #188*. A conversational agent that takes several steps to answer a request (clarifying questions, multiple searches, bank/date/discount filters, comparing offers across a user's cards) using #188's retrieval and the existing `/api/offers` filters as tools. Every answer cites real, non-expired offers shown as offer cards; rate- and step-limited; falls back to normal search
 
@@ -1725,6 +1739,7 @@ All feature specs live in `specs/`:
 | `specs/features/082-crawler-run-history.md` | Persisted per-run crawler results on /admin/crawler; active-only admin bank counts |
 | `specs/features/083-full-offer-details.md` | Full offer details: NTB detail pages, shared detail-fetch helper, 2000-char descriptions for every bank |
 | `specs/features/084-applicable-dates-strict-date-policy.md` | Deterministic date normalisation (ranges + weekday rules → `applicableDates`), required `validFrom`/`validUntil`, weekday-aware `activeOn` |
+| `specs/features/086-merchant-image-coverage-and-placeholder.md` | Image coverage audit script, deterministic merchant monogram placeholder, scrape-time `resolveMerchantImage()` wiring (#187) |
 | `specs/features/093-crawler-failure-issue-dedup-and-failed-step.md` | Crawler failure issues: one issue per root cause (signature de-dup), failed step + output tail (#221) |
 | `specs/features/095-conversational-offer-assistant.md` | Conversational offer assistant: Ask tab in the Ctrl+K drawer, multi-turn `/api/ask`, groundedness guard + eval (#226) |
 | `specs/features/096-peoples-bank-fetch-timeouts.md` | People's Bank scraper: per-request timeouts, category retries, listings-before-details, bounded detail phase + latency logs (#225) |

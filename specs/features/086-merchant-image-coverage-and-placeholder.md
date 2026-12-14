@@ -4,9 +4,9 @@
 
 ## Status
 - [x] Spec drafted
-- [ ] Spec reviewed
-- [ ] Implementation started
-- [ ] Tests written
+- [x] Spec reviewed
+- [x] Implementation started
+- [x] Tests written
 - [ ] Done
 
 ## Purpose
@@ -21,7 +21,8 @@ crawler-side logo resolver so fewer offers need a placeholder at all.
 ## Scope
 
 ### In Scope
-- **Part 1 — Coverage audit script** `crawler/scripts/imageCoverageReport.ts`
+- **Part 1 — Coverage audit script** `scripts/image-coverage-report.ts`
+  (implemented under `scripts/` alongside the other one-off diagnostics, per the Notes)
   (run via `npx tsx`, read-only, uses the Mongoose `Offer` model — no raw
   MongoDB):
   - For all active (non-expired) offers, report per bank: total, count/% with
@@ -86,27 +87,27 @@ None. `GET /api/offers` response shape (`specs/api/openapi.yaml`) unchanged.
 - Text on the tile meets WCAG AA contrast (white on every palette hue)
 
 ## Acceptance Criteria
-- [ ] AC1: `imageCoverageReport.ts` outputs, per bank, total active offers,
+- [x] AC1: `imageCoverageReport.ts` outputs, per bank, total active offers,
   count/% missing `merchantLogoUrl`, count/% broken URL, and a per-cause
   breakdown using exactly the four cause keys above
-- [ ] AC2: The report script performs no writes to the database
-- [ ] AC3: `MerchantPlaceholder` renders initials per the rules above
+- [x] AC2: The report script performs no writes to the database
+- [x] AC3: `MerchantPlaceholder` renders initials per the rules above
   ("Amaara Sky Hotel" → "AS", "Keells" → "KE", "The Kingsbury" → "KI",
   "Pizza Hut (Pvt) Ltd" → "PH")
-- [ ] AC4: Colour is deterministic: the same merchant (ignoring case and
+- [x] AC4: Colour is deterministic: the same merchant (ignoring case and
   surrounding whitespace) yields the same palette entry across renders
-- [ ] AC5: For a fixed fixture list of ≥ 20 distinct real merchant names in
+- [x] AC5: For a fixed fixture list of ≥ 20 distinct real merchant names in
   one category, no two render with both the same initials *and* the same colour
-- [ ] AC6: `MerchantPlaceholder` makes no network request (no `<img>`/`Image`,
+- [x] AC6: `MerchantPlaceholder` makes no network request (no `<img>`/`Image`,
   no `fetch`) and is exposed with `data-testid="merchant-placeholder"`
-- [ ] AC7: `OfferImage` renders `merchant-placeholder` when there is no stored
+- [x] AC7: `OfferImage` renders `merchant-placeholder` when there is no stored
   URL and no favicon URL, and after both `primary` and `clearbit` stages error
-- [ ] AC8: The crawler calls `resolveMerchantImage()` at most once per distinct
+- [x] AC8: The crawler calls `resolveMerchantImage()` at most once per distinct
   merchant per run, only for offers with no scraped `merchantLogoUrl`, and
   stores a non-null result in `merchantLogoUrl`
-- [ ] AC9: A throw/timeout from `resolveMerchantImage()` is logged and the
+- [x] AC9: A throw/timeout from `resolveMerchantImage()` is logged and the
   offer is still saved without an image; the bank's run status is unaffected
-- [ ] AC10: An existing non-empty scraped `merchantLogoUrl` is never replaced
+- [x] AC10: An existing non-empty scraped `merchantLogoUrl` is never replaced
 
 ## Test Cases
 

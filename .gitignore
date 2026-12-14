@@ -55,3 +55,6 @@ dashboard/
 
 # crawler run artifact (spec 063) — written by crawler/run.ts, consumed by crawler.yml
 crawler-summary.json
+
+# image coverage audit output (spec 086) — written by scripts/image-coverage-report.ts
+image-coverage-report.json
