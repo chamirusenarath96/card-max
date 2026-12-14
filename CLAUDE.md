@@ -49,6 +49,8 @@ Next.js 16 (App Router) on Vercel
   └── /src/components/      → React components
   └── /src/lib/db/          → MongoDB connection helper
   └── /src/lib/models/      → Mongoose models (derived from Zod schema)
+  └── /src/lib/search/hybrid.ts → reciprocal-rank fusion for hybrid keyword +
+                                  vector search — spec 087
 
 Crawler (GitHub Actions daily cron)
   └── /crawler/scrapers/    → one scraper file per bank
@@ -66,6 +68,8 @@ Crawler (GitHub Actions daily cron)
                                           (Unlocker, Residential) and legacy
                                           WebScrapingAPI — spec 078
   └── /crawler/enrichment/  → AI enrichment (Gemini/Groq), separate workflow
+  └── /crawler/enrichment/eval/ → labelled semantic-search query set + recall@5
+                                  eval script (keyword / vector / hybrid) — spec 087
   └── /crawler/run.ts       → entrypoint
 
 Specs (source of truth before code)

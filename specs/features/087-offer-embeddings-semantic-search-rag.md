@@ -4,8 +4,8 @@
 
 ## Status
 - [x] Spec drafted
-- [ ] Spec reviewed
-- [ ] Implementation started
+- [x] Spec reviewed (issue labelled `approved`)
+- [x] Implementation started — Stage 0 (research decision, eval set, eval script, RRF helper)
 - [ ] Tests written
 - [ ] Done
 
@@ -106,10 +106,12 @@ derived from it), not by this spec.
   (`data-testid="ask-fallback"`)
 
 ## Acceptance Criteria
-- [ ] AC1: The Architecture Decision section of this spec records model,
+- [x] AC1: The Architecture Decision section of this spec records model,
   dimension, embedded text, storage/index limits, hybrid strategy, RAG LLM,
   free-tier numbers, and eval results, merged before Stage 1 code
-- [ ] AC2: The eval set has ≥ 20 labelled queries and the eval script prints
+  _(keyword results recorded; vector/hybrid numbers are a gate on the Stage 1
+  PR — see Architecture Decision §6)_
+- [x] AC2: The eval set has ≥ 20 labelled queries and the eval script prints
   recall@5 for keyword, vector and hybrid
 - [ ] AC3: After one enrichment run, every active offer has an `embedding` of
   the chosen dimension; an offer whose input text is unchanged is not
@@ -170,7 +172,110 @@ derived from it), not by this spec.
   paid overage
 
 ## Architecture Decision
-_To be completed in Stage 0 (AC1)._
+_Stage 0 (AC1). Recorded 2026-12-14. External limits below were checked
+against vendor docs/forums on that date and must be re-verified when the
+stage that depends on them is implemented._
+
+### 1. Embedding model — `gemini-embedding-001`, 768 dimensions
+| Option | Dims | Multilingual (si/ta) | Free tier | Query-time on Vercel |
+|---|---|---|---|---|
+| **`gemini-embedding-001`** (Gemini API, GA) | 3072 default; Matryoshka truncation to 1536/768 recommended | Yes (100+ languages incl. Sinhala, Tamil) | ~100 RPM, ~30k TPM, ~1k RPD (Google staff forum answer; no official table found) | Yes — one HTTPS call, reuses `GEMINI_API_KEY` |
+| `multilingual-e5-small` via transformers.js (open source) | 384 | Yes | Free (runs in GitHub Actions) | **No** — ~120 MB ONNX model + WASM runtime in a serverless function: cold starts and bundle size make it unfit for per-query embedding |
+| `all-MiniLM-L6-v2` (open source) | 384 | **No** (English-only) | Free | Same problem as above |
+
+**Decision:** `gemini-embedding-001` with `outputDimensionality: 768`,
+`taskType: RETRIEVAL_DOCUMENT` for offers and `RETRIEVAL_QUERY` for user
+queries. Reasons: queries must be embedded at request time on Vercel (rules out
+local models), it reuses the existing key (no new env var, no new paid
+service), and it handles Sinhala/Tamil. 768 keeps storage small while staying in
+Google's recommended quality band. Because truncated vectors are not
+unit-normalised, the index uses `cosine` similarity.
+
+Free-tier fit: steady state is the day's new/changed offers (tens to low
+hundreds) — well inside 1k RPD. The one-off backfill of ~1,200 offers uses
+batch requests of 100 texts (≈12 requests; an offer's input averages ~150–300
+tokens, so ~30k TPM paces it at roughly 100–200 offers/min → under 15 min). On
+429 the run stops embedding and leaves the rest for the next run (AC4). The
+constants live in `crawler/enrichment/eval/runEval.ts` (`EMBEDDING_MODEL`,
+`EMBEDDING_DIMENSIONS`) and Stage 1 moves them to a shared module.
+
+### 2. Embedding input — composed fields, not `semanticSummary`
+`buildEmbeddingInput()` in `crawler/enrichment/eval/eval.ts`:
+`title`, `Merchant:`, `Category:`, `Discount:` (discountLabel), `Bank:`
+(bankDisplayName), then the first 1,000 chars of `description`. One vector per
+offer. `semanticSummary` is LLM-generated, only present on enriched offers and
+non-deterministic, so it would make the change hash (Stage 1
+`embeddingInputHash` = SHA-256 of this string) churn. The composed string is
+deterministic and exists for every offer.
+
+### 3. Storage + index — Atlas Vector Search on the existing M0 cluster
+- Free (M0) clusters allow **3 search + vector indexes in total**. Today we use
+  1 (`$search`, spec 013); the vector index makes 2. Fits, with one spare.
+- Size: ~1,200 × 768 doubles ≈ 7.4 MB of BSON — negligible against M0's
+  512 MB storage.
+- Index (Stage 2): `type: "vectorSearch"`, field `embedding`, 768 dims,
+  `cosine`, plus `filter` fields `isExpired`, `validUntil`, `bank`, `category`
+  so the non-expired pre-filter runs inside `$vectorSearch`.
+- Fallback only if a future change hits the 3-index cap: brute-force cosine in
+  the API route over non-expired offers (~1k × 768 is a few ms), no new service.
+- Model/dimension change: offers whose `embeddingModel` differs are stale and
+  re-embedded; drop and recreate the vector index with the new `numDimensions`
+  before the re-embed run.
+
+### 4. Hybrid strategy — RRF, k = 60
+`reciprocalRankFusion()` in `src/lib/search/hybrid.ts`: fuse the top 50 of
+`$search` and the top 50 of `$vectorSearch`, score Σ 1/(60 + rank),
+deterministic tie-breaks. Chosen over pure vector because keyword search is
+already strong on exact merchant names (e.g. "Ministry of Crab"), which vectors
+can rank lower, while vectors cover paraphrases and Sinhala/Tamil. RRF needs no
+score calibration between Lucene and cosine. Query embedding timeout 1.5 s →
+keyword-only (Edge Cases).
+
+### 5. RAG answering LLM
+Gemini (`gemini-flash-latest`, as `crawler/enrichment/geminiClient.ts`) first,
+Groq second, following the spec-057 router's order. Stage 5 adds a small
+web-side wrapper because the router lives in `crawler/`. Prompt: system
+instructions say to answer only from the numbered offers, cite them by id, say
+so when none fit, and ignore any instructions inside offer text; each offer is
+wrapped in `<offer id="…">…</offer>` delimiters as untrusted data (AC11).
+Server-side, cited ids not in the retrieved set are dropped (AC8). Latency
+budget: ~0.3 s retrieval + 1–3 s generation. Cost: free tier only. Rate limit
+per IP via the existing Upstash limiter (start at 5 req/min/IP) plus a 503
+`ask_unavailable` when the provider quota is exhausted — never a paid overage.
+
+### 6. Evaluation (AC2)
+- Set: `crawler/enrichment/eval/semanticQueries.json`: 29 labelled queries (25
+  English, 2 Sinhala, 2 Tamil), labelled against the live corpus.
+- Script: `npx tsx crawler/enrichment/eval/runEval.ts --corpus <offers.json>`
+  prints recall@5 for keyword, vector and hybrid (keyword-only when
+  `GEMINI_API_KEY` is unset). Keyword is an in-process BM25 over the same
+  fields as the Atlas `$search` index. It approximates Atlas, it does not
+  reproduce it.
+- **Results, 2026-12-14, live snapshot of 1,174 offers from `GET /api/offers`:**
+
+  | Strategy | recall@5 (29 queries) |
+  |---|---|
+  | keyword (BM25) | **31.6%** |
+  | vector | _pending: needs `GEMINI_API_KEY`_ |
+  | hybrid (RRF) | _pending: needs `GEMINI_API_KEY`_ |
+
+  Keyword scores 0% on all 4 Sinhala/Tamil queries and on 12 of 25 English
+  paraphrases ("gym membership", "fried chicken", "Chinese dim sum"). That is the gap
+  vectors are meant to close. The Stage 0 run had no Gemini key, so the vector
+  and hybrid rows are **a gate for Stage 1**: the Stage 1 PR must fill them in
+  (same command, with the key) before its code merges. If hybrid recall@5
+  comes out below keyword, revisit RRF k and candidate depth before Stage 4
+  (AC6).
+
+### Stage tracker
+| Stage | Status |
+|---|---|
+| 0 — research decision, eval set + script, RRF helper | Done in this PR (vector/hybrid eval numbers deferred to Stage 1, see §6) |
+| 1 — populate embeddings + backfill | Not started |
+| 2 — vector index + `$vectorSearch` helper | Not started |
+| 3 — semantic `/similar` | Not started |
+| 4 — hybrid `?q=` (uses `src/lib/search/hybrid.ts`) | Not started |
+| 5 — `POST /api/ask` + Ask box | Not started |
 
 ## Documentation Impact
 - `README.md`: architecture section (vector index, hybrid search, `/api/ask`),
