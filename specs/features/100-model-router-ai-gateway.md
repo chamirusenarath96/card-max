@@ -1,0 +1,249 @@
+# Feature: Model router — route all LLM calls through Vercel AI Gateway (100)
+
+**GitHub Issue**: #238
+
+## Status
+- [x] Spec drafted
+- [ ] Spec reviewed
+- [ ] Implementation started
+- [ ] Tests written
+- [ ] Done
+
+## Purpose
+Enrichment (`semanticSummary`, image condition extraction), spec 087 Stage 5
+(RAG answers + reranking) and the agent search (#190, spec 088) all need LLM
+calls with fallbacks. Today the only fallback logic is the hand-rolled
+Gemini → Groq registry/router from spec 057
+(`crawler/enrichment/providers/`), which every new caller would have to copy.
+This spec adds one shared AI module that sends every LLM call through
+**Vercel AI Gateway** (via the AI SDK), with routing set per task in one config
+file, plus a separate **pinned** embedding profile that can never fall back to
+a different model or dimension.
+
+## Scope
+
+### In Scope
+- A shared module at `src/lib/ai/`, importable from both `src/` (Vercel
+  serverless) and `crawler/` (GitHub Actions, run with `tsx`). It must not
+  import anything Next.js-specific so the crawler can use it.
+- **Task routing config** — one file, `src/lib/ai/tasks.ts`, holding a typed
+  (Zod-validated at module load) map of task → profile:
+  - `primary` model id (gateway `provider/model` form)
+  - `fallbacks`: ordered list of model ids (passed as
+    `providerOptions.gateway.models`)
+  - `timeoutMs`
+  - `maxOutputTokens`
+  - `operations`: the operations the task may perform
+    (`"text" | "vision" | "rerank"`)
+  - Initial tasks:
+    - `enrich-summary` — cheap/fast text model; replaces the spec-057
+      Gemini → Groq spillover for semantic summaries and date-condition text
+    - `enrich-vision` — image condition extraction
+      (`extractConditionsFromImages.ts`); vision-capable models only (needed
+      so the migration keeps today's behaviour — Groq stays excluded from
+      vision, as in spec 057)
+    - `rag-answer` — spec 087 Stage 5 answers
+    - `rerank` — spec 087 Stage 5 reranking (a reranking model available on
+      the gateway)
+  - `agent` (#190) is added later by spec 088; the config shape must allow
+    adding a task with one new entry and no other code change.
+- **Public API** of the module (names indicative, final names chosen at
+  implementation):
+  - `generateText(task, prompt | messages)`
+  - `generateFromImage(task, image, prompt)` — only allowed for tasks whose
+    `operations` include `"vision"`
+  - `rerank(task, query, documents)` — only for tasks with `"rerank"`
+  - `embed(texts, { kind: "query" | "document" })` — the pinned embedding
+    profile (see below)
+  - Calling an operation a task does not allow throws a typed
+    `AiOperationNotAllowedError` before any network call.
+- **Pinned embedding profile** (rule from spec 087 §1a — must not break):
+  - Exactly one profile: model `google/gemini-embedding-001`, 768
+    dimensions, defined as a constant in `src/lib/ai/embeddingProfile.ts`.
+  - It may use the gateway as transport (for the key and the logs) but is sent
+    with **no** `models` fallback list and no `order` that could pick another
+    model.
+  - Every returned vector is checked: length must be 768, else a typed
+    `EmbeddingProfileMismatchError` is thrown and the vector is discarded.
+  - On any embedding failure the call throws; callers degrade (keyword-only
+    search). The module never retries on another model.
+  - Spec 087's shared embedding module switches its transport to this profile;
+    model id and dimension stay the same, so stored vectors stay valid.
+- **BYOK**: the gateway is configured to use the project's existing
+  `GEMINI_API_KEY` / `GROQ_API_KEY` (gateway Bring-Your-Own-Key), so the free
+  tiers are what is consumed. Gateway pricing and limits are re-verified at
+  implementation time and recorded in this spec's Notes.
+- **No paid overage** (rule from spec 087): when a public-site request
+  (`/api/ask`, later `/api/agent`) hits a quota error on every model in its
+  chain, the module throws `AiQuotaError`; the route returns a 503 with a
+  fallback, never a paid retry. Gateway credit top-up / auto-recharge stays
+  off — documented as a setup requirement.
+- **Auth**:
+  - Crawler / enrichment workflows: `AI_GATEWAY_API_KEY` GitHub Actions secret,
+    added to `.github/workflows/enrich.yml` (and any other workflow that calls
+    the module).
+  - Vercel: the deployment's OIDC token (`VERCEL_OIDC_TOKEN`, picked up
+    automatically by the AI SDK gateway provider) or the same
+    `AI_GATEWAY_API_KEY`.
+  - Locally: `AI_GATEWAY_API_KEY` in `.env.local`.
+- **Migration** of `crawler/enrichment/`:
+  - `semanticSummary.ts` → `generateText("enrich-summary", …)`
+  - `extractConditionsFromImages.ts` → `generateFromImage("enrich-vision", …)`
+  - `providers/` (registry, router, gemini/groq providers) and
+    `geminiClient.ts` are removed once nothing imports them, along with their
+    tests, which are replaced by `src/lib/ai/` tests covering the same
+    behaviours.
+  - No change in behaviour: the existing `enrichOffer.test.ts`, `run.test.ts`,
+    `semanticSummary.test.ts`, `extractConditionsFromImages.test.ts` still
+    pass (with their mocks pointed at the new module). `run.ts`'s circuit
+    breaker still counts only genuine per-offer failures — a call that
+    succeeds on a fallback model is not a failure.
+  - Spec-057 behaviour holds: `GROQ_API_KEY` stays optional; with it absent,
+    Groq models are dropped from every task's fallback chain at load time and
+    the task runs Gemini-only.
+- **Observability**: every call emits one structured log line
+  (`console.info` JSON) with: `task`, `requestedModel`, `modelUsed`,
+  `fallbackUsed` (boolean), `inputTokens`, `outputTokens`, `latencyMs`, and on
+  failure `errorType`. Errors are typed: `AiQuotaError`, `AiTimeoutError`,
+  `AiProviderError` (plus the two profile/operation errors above). Prompts,
+  offer text and keys are never logged.
+- **Timeouts**: each call is aborted after the task's `timeoutMs` (via
+  `AbortSignal`) and surfaces `AiTimeoutError`.
+
+### Out of Scope
+- Building spec 087 Stage 5 itself (`/api/ask`, Ask box) or #190 / spec 088 —
+  this spec only provides the layer they call.
+- LiteLLM, OpenRouter or any self-hosted proxy.
+- Changing the embedding model or dimension, or re-embedding stored offers.
+- Changing enrichment prompts or output formats.
+
+## Data Contract
+References: `specs/data/offer.schema.ts` — `OfferSchema` (read-only here;
+enrichment fields such as `semanticSummary` keep their existing shape). No
+schema change.
+
+New internal (non-persisted) Zod schemas, defined in `src/lib/ai/tasks.ts`:
+- `AiTaskProfileSchema` — `{ primary, fallbacks, timeoutMs, maxOutputTokens, operations }`
+- `AiTaskConfigSchema` — record of task name → `AiTaskProfileSchema`
+
+## API Contract
+No public endpoint added or changed. `specs/api/openapi.yaml` is untouched.
+The module is a library used by future routes (`/api/ask`, spec 087 Stage 5;
+agent search, spec 088), which define their own contracts.
+
+## UI Behaviour
+None — no user-facing change. Enrichment output on the site is unchanged.
+
+## Acceptance Criteria
+- [ ] AC1: `src/lib/ai/tasks.ts` defines `enrich-summary`, `enrich-vision`,
+  `rag-answer` and `rerank`, each with primary model, ordered fallbacks,
+  `timeoutMs`, `maxOutputTokens` and `operations`; the config is validated by
+  Zod at load and an invalid entry throws at startup.
+- [ ] AC2: `generateText(task, …)` sends the task's primary model and its
+  fallbacks, in order, as the gateway `models` list; the resolved
+  `modelUsed` is returned/logged.
+- [ ] AC3: When the primary model fails and a fallback answers, the call
+  succeeds and the log line has `fallbackUsed: true` and `modelUsed` set to
+  the fallback.
+- [ ] AC4: Calling an operation not listed in a task's `operations` (e.g.
+  `generateFromImage("rag-answer", …)`) throws `AiOperationNotAllowedError`
+  without any network call.
+- [ ] AC5: A call exceeding the task's `timeoutMs` is aborted and throws
+  `AiTimeoutError`.
+- [ ] AC6: Quota (429 / gateway quota) on every model in the chain throws
+  `AiQuotaError`; provider 5xx/other failures throw `AiProviderError`.
+- [ ] AC7: `embed()` always requests `google/gemini-embedding-001` with 768
+  dimensions and never sends a `models` fallback list or `order`.
+- [ ] AC8: When the embedding call fails, `embed()` throws and makes no second
+  call to any other model.
+- [ ] AC9: A returned vector whose length is not 768 raises
+  `EmbeddingProfileMismatchError`.
+- [ ] AC10: Every call logs one JSON line with `task`, `requestedModel`,
+  `modelUsed`, `fallbackUsed`, `inputTokens`, `outputTokens`, `latencyMs`
+  (and `errorType` on failure), and no prompt text or keys.
+- [ ] AC11: With `GROQ_API_KEY` unset, no task's chain contains a Groq model
+  and enrichment runs Gemini-only; with it set, Groq models appear where
+  configured (text tasks only, never `enrich-vision`).
+- [ ] AC12: `semanticSummary.ts` and `extractConditionsFromImages.ts` call the
+  shared module; `crawler/enrichment/providers/` and `geminiClient.ts` are
+  removed (no remaining imports), and the existing enrichment tests pass.
+- [ ] AC13: `run.ts` circuit breaker does not count a call that succeeded on a
+  fallback model as a failure.
+- [ ] AC14: The module works from the crawler runtime: `src/lib/ai/` imports no
+  `next/*` module (enforced by a test).
+- [ ] AC15: Gateway auth reads `AI_GATEWAY_API_KEY` when set, otherwise relies
+  on the Vercel OIDC token; when neither is present the module throws a clear
+  configuration error at first call (not at import).
+- [ ] AC16: `AI_GATEWAY_API_KEY` is added to `.env.example`, to `enrich.yml`'s
+  env, and to CLAUDE.md "Environment Variables"; CLAUDE.md's architecture tree
+  lists `src/lib/ai/`.
+
+## Test Cases
+
+| Test | Type | AC |
+|------|------|----|
+| task config parses; each initial task has all fields | unit (`src/lib/ai/tasks.test.ts`) | AC1 |
+| invalid task entry (missing primary / bad timeout) fails Zod validation | unit | AC1 |
+| generateText passes primary + ordered fallbacks as gateway `models` (mocked gateway) | unit (`src/lib/ai/client.test.ts`) | AC2 |
+| primary fails, fallback succeeds → result returned, log has fallbackUsed true | unit | AC3 |
+| disallowed operation throws AiOperationNotAllowedError, gateway mock not called | unit | AC4 |
+| slow mock exceeding timeoutMs → AiTimeoutError | unit (fake timers) | AC5 |
+| all models 429 → AiQuotaError; 500 → AiProviderError | unit | AC6 |
+| embed request uses gemini-embedding-001, 768 dims, no models/order options | unit (`src/lib/ai/embeddingProfile.test.ts`) | AC7 |
+| embed failure throws, mock called exactly once, no other model requested | unit | AC8 |
+| embed returns 512-length vector → EmbeddingProfileMismatchError | unit | AC9 |
+| log line shape asserted; prompt text and key absent from output | unit | AC10 |
+| GROQ_API_KEY unset → no groq/* model in any chain; set → present in text tasks, absent from enrich-vision | unit | AC11 |
+| semanticSummary / extractConditionsFromImages call shared module (mocked) | unit (existing test files, mocks updated) | AC12 |
+| existing enrichOffer / run / semanticSummary / extractConditionsFromImages tests pass | unit | AC12 |
+| run.ts: fallback success does not increment consecutiveFailures | unit (`crawler/enrichment/run.test.ts`) | AC13 |
+| no file under src/lib/ai imports `next/` | unit (static import scan) | AC14 |
+| no AI_GATEWAY_API_KEY and no OIDC token → config error on first call, import succeeds | unit | AC15 |
+| enrichment run against real gateway with BYOK keys writes a semanticSummary | integration (mock-based approximation; `// TODO: integration test needs real gateway + DB`) | AC2, AC12 |
+| docs/env updates present (`.env.example`, enrich.yml, CLAUDE.md) | manual review in PR | AC16 |
+
+No e2e rows: there is no user-facing change.
+
+## Edge Cases
+- Gateway itself unreachable: surfaces as `AiProviderError`; enrichment leaves
+  the offer `pending` for the next run, as today.
+- BYOK key revoked/invalid for one provider: that provider's models fail and
+  the chain falls through to the next; if none remain, `AiProviderError`.
+- Fallback chain would include a model lacking a needed capability (e.g. a
+  text-only model in `enrich-vision`): rejected by config validation (AC1).
+- Gateway response missing usage data: tokens logged as `null`, call still
+  succeeds.
+- Embedding model temporarily unavailable: search degrades to keyword-only
+  (spec 087); never a different embedding model.
+- Gateway credits exhausted with auto-recharge off: treated as `AiQuotaError`
+  → 503 on public routes, `pending` in enrichment.
+
+## Documentation Impact
+- CLAUDE.md "Environment Variables": add `AI_GATEWAY_API_KEY` (crawler secret;
+  on Vercel OIDC or the same key); note `GEMINI_API_KEY` / `GROQ_API_KEY` are
+  now used via gateway BYOK.
+- CLAUDE.md "Architecture": add `/src/lib/ai/` (model router + pinned embedding
+  profile — spec 100); update the `/crawler/enrichment/` line to drop the
+  direct Gemini/Groq mention.
+- `.env.example`: add `AI_GATEWAY_API_KEY`.
+- README.md: update any enrichment/LLM-provider description that names the
+  spec-057 registry.
+- Spec 057: add a note that its provider layer is superseded by spec 100.
+- Spec 087: mark the "Stage 5 blocked on #238" dependency as unblocked once
+  merged.
+
+## Notes
+- Related: spec 057 (superseded provider router), spec 087 §1a and Stage 5
+  (pinned embedding profile, `rag-answer`, `rerank`), spec 088 / #190 (agent,
+  future `agent` task).
+- **Blocks** spec 087 Stage 5 and #190. Spec 087 Stages 1–4 do not wait for
+  this.
+- Decision made while drafting (not in the issue text): an `enrich-vision`
+  task is added so the migration covers `extractConditionsFromImages.ts`
+  without changing behaviour; the issue's initial task list named only
+  `enrich-summary`, `rag-answer`, `rerank`.
+- Exact model ids for each task (beyond the pinned embedding model) are chosen
+  at implementation time from what the gateway lists and BYOK supports, and
+  recorded here.
+- Package: AI SDK (`ai`) with its gateway provider; versions pinned at
+  implementation.
