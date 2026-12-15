@@ -16,12 +16,16 @@ import { resolve, dirname } from "node:path";
 import { z } from "zod";
 import { GoogleGenAI } from "@google/genai";
 import { evaluate, formatReport, type EmbedFn, type EvalOffer, type EvalQuery } from "./eval";
+import {
+  EMBEDDING_BATCH_SIZE,
+  EMBEDDING_DIMS,
+  EMBEDDING_PROVIDER_MODEL,
+} from "../../../src/lib/ai/embeddingProfile";
 
-/** Architecture Decision (spec 087): model + Matryoshka-truncated dimension. */
-export const EMBEDDING_MODEL = "gemini-embedding-001";
-export const EMBEDDING_DIMENSIONS = 768;
-/** Gemini batch embed accepts up to 100 contents per request. */
-export const EMBED_BATCH_SIZE = 100;
+/** Architecture Decision (spec 087): the pinned embedding profile (src/lib/ai/embeddingProfile.ts). */
+export const EMBEDDING_MODEL = EMBEDDING_PROVIDER_MODEL;
+export const EMBEDDING_DIMENSIONS = EMBEDDING_DIMS;
+export const EMBED_BATCH_SIZE = EMBEDDING_BATCH_SIZE;
 
 const ExpectedSchema = z.object({ merchant: z.string().min(1), bank: z.string().min(1) });
 export const EvalQuerySchema = z.object({

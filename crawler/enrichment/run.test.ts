@@ -2,7 +2,10 @@
  * Enrichment run pipeline — unit tests
  * Spec: specs/features/044-ai-offer-enrichment.md (AC4, AC6, Edge Cases)
  */
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
+
+const EMBEDDING_SUMMARY = { candidates: 2, stale: 1, embedded: 1, failed: 0, halted: false };
+const runEmbeddingMock = vi.fn();
 
 function mockOffer(overrides: Partial<{ _id: string; title: string }> = {}) {
   return {
@@ -18,6 +21,11 @@ function mockOffer(overrides: Partial<{ _id: string; title: string }> = {}) {
 }
 
 describe("enrichment run pipeline", () => {
+  beforeEach(() => {
+    runEmbeddingMock.mockReset().mockResolvedValue(EMBEDDING_SUMMARY);
+    vi.doMock("./embedOffers", () => ({ runEmbedding: runEmbeddingMock }));
+  });
+
   afterEach(() => {
     vi.resetModules();
     vi.restoreAllMocks();
@@ -247,5 +255,57 @@ describe("enrichment run pipeline", () => {
     expect(summary.done).toBe(3);
     expect(summary.failed).toBe(3);
     expect(enrichOfferMock.mock.calls.length).toBe(6);
+  });
+
+  // Spec 087 Stage 1: embedding runs after enrichment and can never fail the run (AC4)
+  async function runWithEmbedding(): Promise<{ exitSpy: ReturnType<typeof vi.spyOn>; logSpy: ReturnType<typeof vi.spyOn> }> {
+    process.env.MONGODB_URI = "mongodb://localhost:27017/test";
+    process.env.GEMINI_API_KEY = "test-key";
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    vi.doMock("dotenv", () => ({ default: { config: vi.fn() }, config: vi.fn() }));
+    vi.doMock("mongoose", () => ({
+      default: { connect: vi.fn().mockResolvedValue(undefined), disconnect: vi.fn().mockResolvedValue(undefined) },
+    }));
+    vi.doMock("../../src/lib/models/offer.model", () => ({
+      OfferModel: {
+        find: vi.fn().mockReturnValue({ lean: () => Promise.resolve([mockOffer()]) }),
+        updateOne: vi.fn().mockResolvedValue(undefined),
+      },
+    }));
+    vi.doMock("./enrichOffer", () => ({
+      enrichOffer: vi.fn().mockResolvedValue({ enrichmentStatus: "done" }),
+    }));
+
+    await import("./run");
+    await vi.waitFor(() => expect(exitSpy).toHaveBeenCalled());
+    return { exitSpy, logSpy };
+  }
+
+  function loggedSummary(logSpy: ReturnType<typeof vi.spyOn>): Record<string, unknown> {
+    const call = logSpy.mock.calls.find(
+      (args: unknown[]) => typeof args[0] === "string" && args[0].includes("haltedEarly")
+    );
+    return JSON.parse(call![0] as string);
+  }
+
+  it("runs the embedding step after enrichment and reports its summary (spec 087 AC3)", async () => {
+    const { exitSpy, logSpy } = await runWithEmbedding();
+
+    expect(runEmbeddingMock).toHaveBeenCalledTimes(1);
+    expect(exitSpy).toHaveBeenCalledWith(0);
+    expect(loggedSummary(logSpy).embedding).toEqual(EMBEDDING_SUMMARY);
+  });
+
+  it("still exits 0 when the embedding step throws (spec 087 AC4)", async () => {
+    runEmbeddingMock.mockRejectedValue(new Error("Atlas hiccup"));
+
+    const { exitSpy, logSpy } = await runWithEmbedding();
+
+    expect(exitSpy).toHaveBeenCalledWith(0);
+    expect(loggedSummary(logSpy).embedding).toEqual({ error: "Atlas hiccup" });
   });
 });

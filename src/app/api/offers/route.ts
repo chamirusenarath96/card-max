@@ -22,6 +22,7 @@ import { dbConnect } from "@/lib/db/connect";
 import { OfferModel } from "@/lib/models/offer.model";
 import { OfferQuerySchema } from "../../../../specs/data/offer.schema";
 import { buildActiveDateConditions } from "@/lib/offers/dateFilters";
+import { OFFER_PUBLIC_PROJECTION } from "@/lib/offers/projection";
 
 export async function GET(request: NextRequest) {
   try {
@@ -179,7 +180,7 @@ export async function GET(request: NextRequest) {
             { $sort: searchSort },
             { $skip: skip },
             { $limit: limit },
-            { $project: { __v: 0 } },
+            { $project: { ...OFFER_PUBLIC_PROJECTION } },
           ]),
           OfferModel.aggregate([
             searchStage,
