@@ -133,6 +133,7 @@ describe("normalizeOfferDates", () => {
       datesInferred: { validFrom: 2, validUntil: 1 }, // the rejected offer D is not counted
       skippedInvalid: 1,
       weekdayRules: 1,
+      daySegments: 0,
     });
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("failed OfferInputSchema"));
   });
@@ -147,5 +148,62 @@ describe("normalizeOfferDates", () => {
       expect(o.validUntil).toBeInstanceOf(Date);
       expect(o.validUntil.getTime()).toBeGreaterThanOrEqual(o.validFrom.getTime());
     }
+  });
+});
+
+// Spec 101 AC9/AC10 — split day ranges become applicableDates.
+describe("normalizeOfferDates — split day ranges (spec 101)", () => {
+  const DEC_NOW = new Date(Date.UTC(2026, 11, 1));
+
+  it("stores the exact days of a split range as applicableDates and the outer range as validity (AC9)", () => {
+    const { accepted, stats } = normalizeOfferDates(
+      [offer({ scrapedAt: DEC_NOW, description: "Up to 45% Savings\n\nValid till 3 to 6 and 28 to 31 December" })],
+      { now: DEC_NOW, warn: vi.fn() },
+    );
+    const o = accepted[0]!;
+    expect(o.validFrom).toEqual(d(2026, 12, 3));
+    expect(o.validUntil).toEqual(d(2026, 12, 31));
+    expect(o.validUntilInferred).toBe(false);
+    expect(o.applicableDates).toEqual([
+      "2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06",
+      "2026-12-28", "2026-12-29", "2026-12-30", "2026-12-31",
+    ]);
+    expect(o.applicableWeekdays).toBeUndefined();
+    expect(stats.daySegments).toBe(1);
+  });
+
+  it("drops split-range days outside the scraper's validity window (AC9)", () => {
+    const { accepted } = normalizeOfferDates(
+      [
+        offer({
+          scrapedAt: DEC_NOW,
+          validUntil: d(2026, 12, 29),
+          description: "Valid till 3rd to 6th and 28th to 31st December",
+        }),
+      ],
+      { now: DEC_NOW, warn: vi.fn() },
+    );
+    expect(accepted[0]!.applicableDates).toEqual([
+      "2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06", "2026-12-28", "2026-12-29",
+    ]);
+  });
+
+  it("a weekday rule wins over a split range (AC9)", () => {
+    const { accepted, stats } = normalizeOfferDates(
+      [offer({ scrapedAt: DEC_NOW, description: "Every Friday. Valid 3 to 6 and 28 to 31 December" })],
+      { now: DEC_NOW, warn: vi.fn() },
+    );
+    expect(accepted[0]!.applicableWeekdays).toEqual([5]);
+    // The weekday rule's own expansion over the outer window (spec 084) is kept as-is.
+    expect(accepted[0]!.applicableDates).toEqual(["2026-12-04", "2026-12-11", "2026-12-18", "2026-12-25"]);
+    expect(stats.daySegments).toBe(0);
+  });
+
+  it("a single plain range does not set applicableDates (AC10)", () => {
+    const { accepted } = normalizeOfferDates(
+      [offer({ scrapedAt: DEC_NOW, description: "Valid 1st – 31st December 2026" })],
+      { now: DEC_NOW, warn: vi.fn() },
+    );
+    expect(accepted[0]!.applicableDates).toBeUndefined();
   });
 });

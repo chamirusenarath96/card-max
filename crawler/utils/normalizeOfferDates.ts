@@ -9,6 +9,8 @@
  *     validUntil = scrapedAt + 7 days — and flag it `…Inferred: true`;
  *  4. detect a weekday rule (`parseWeekdayRule` over title + description; merchant is never scanned);
  *  5. expand it into `applicableDates` (capped at now + 365 days), dropping an empty rule;
+ *     with no weekday rule, a split day range ("3 to 6 and 28 to 31 December") gives
+ *     its exact days as `applicableDates` instead (spec 101);
  *  6. validate with `OfferInputSchema` — failures are counted, never thrown.
  *
  * Spec: specs/features/084-applicable-dates-strict-date-policy.md (AC5–AC7, AC10–AC12)
@@ -18,9 +20,9 @@ import {
   type OfferInput,
   type ScrapedOffer,
 } from "../../specs/data/offer.schema";
-import { parseDateRange, type DateRangeResult } from "./parseDateRange";
+import { parseDateRange, parseDaySegments, type DateRangeResult } from "./parseDateRange";
 import { parseWeekdayRule } from "./parseWeekdayRule";
-import { resolveApplicableDates } from "./resolveApplicableDates";
+import { resolveApplicableDates, toIsoDay } from "./resolveApplicableDates";
 
 const DAY_MS = 86_400_000;
 /** Rolling fallback window for a missing validUntil (spec 084 Decisions: Option A, N = 7). */
@@ -31,6 +33,8 @@ export interface NormalizeStats {
   datesFromText: number;
   skippedInvalid: number;
   weekdayRules: number;
+  /** Offers whose applicableDates came from a split day range (spec 101). */
+  daySegments: number;
 }
 
 export interface NormalizeResult {
@@ -55,7 +59,7 @@ function validDate(d: Date | undefined): Date | undefined {
 }
 
 export function emptyNormalizeStats(): NormalizeStats {
-  return { datesInferred: { validFrom: 0, validUntil: 0 }, datesFromText: 0, skippedInvalid: 0, weekdayRules: 0 };
+  return { datesInferred: { validFrom: 0, validUntil: 0 }, datesFromText: 0, skippedInvalid: 0, weekdayRules: 0, daySegments: 0 };
 }
 
 export function normalizeOfferDates(offers: ScrapedOffer[], opts: NormalizeOptions): NormalizeResult {
@@ -120,6 +124,21 @@ export function normalizeOfferDates(offers: ScrapedOffer[], opts: NormalizeOptio
       }
     }
 
+    // 5b. Split day ranges ("3 to 6 and 28 to 31 December") → exact days (spec 101 AC9).
+    //     A weekday rule wins; days outside [validFrom, validUntil] are dropped.
+    let segmentDates: string[] | undefined;
+    if (!applicableWeekdays) {
+      const from = toIsoDay(validFrom);
+      const until = toIsoDay(validUntil);
+      for (const text of [offer.description, offer.title]) {
+        const days = parseDaySegments(text, { now: opts.now });
+        if (!days) continue;
+        const inRange = days.filter((d) => d >= from && d <= until);
+        if (inRange.length > 0) segmentDates = inRange;
+        break;
+      }
+    }
+
     const candidate: Record<string, unknown> = {
       ...offer,
       validFrom,
@@ -130,6 +149,9 @@ export function normalizeOfferDates(offers: ScrapedOffer[], opts: NormalizeOptio
     if (applicableWeekdays && applicableDates) {
       candidate.applicableWeekdays = applicableWeekdays;
       candidate.applicableDates = applicableDates;
+    } else if (segmentDates) {
+      delete candidate.applicableWeekdays;
+      candidate.applicableDates = segmentDates;
     } else {
       delete candidate.applicableWeekdays;
       delete candidate.applicableDates;
@@ -144,6 +166,7 @@ export function normalizeOfferDates(offers: ScrapedOffer[], opts: NormalizeOptio
       if (validFromInferred) stats.datesInferred.validFrom++;
       if (validUntilInferred) stats.datesInferred.validUntil++;
       if (candidate.applicableWeekdays) stats.weekdayRules++;
+      else if (candidate.applicableDates) stats.daySegments++;
     } else {
       stats.skippedInvalid++;
       rejected.push(offer);

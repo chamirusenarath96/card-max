@@ -69,7 +69,7 @@ async function main(): Promise<void> {
         const { accepted, stats } = normalizeOfferDates(offers, { now: startedAt });
         console.log(
           `[${name}] dates: inferredFrom=${stats.datesInferred.validFrom} inferredUntil=${stats.datesInferred.validUntil} ` +
-            `fromText=${stats.datesFromText} weekdayRules=${stats.weekdayRules} skippedInvalid=${stats.skippedInvalid}`
+            `fromText=${stats.datesFromText} weekdayRules=${stats.weekdayRules} daySegments=${stats.daySegments} skippedInvalid=${stats.skippedInvalid}`
         );
         // Spec 086: fill missing merchantLogoUrl (never replaces a scraped one; never throws).
         const { offers: withImages, stats: imageStats } = await enrichMerchantImages(accepted, {

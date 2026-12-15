@@ -1,6 +1,8 @@
 ﻿/**
  * Nations Trust Bank (nationstrust.com) offer scraper
  * Spec: specs/features/008-playwright-ntb-fallback.md
+ *       specs/features/079-ntb-promo-card-listing.md (listing promo cards)
+ *       specs/features/101-ntb-amex-offer-detail-pages.md (full text from each card's detail page)
  *
  * NTB is protected by Incapsula/Imperva. Strategy:
  *   1. Try plain HTTP first â€” works from residential IPs (fast, no browser overhead)
@@ -17,6 +19,9 @@ import { ScrapedOfferSchema, type ScrapedOffer } from "../../specs/data/offer.sc
 import { parseDiscount } from "../utils/parseDiscount";
 import { truncateDescription } from "../utils/truncate";
 import { fetchHtmlSessioned, sleep } from "../utils/http";
+import { fetchDetailPages } from "../utils/detailPages";
+import { innerHtmlOfDiv } from "../utils/htmlBlock";
+import { htmlToStructuredText } from "../utils/htmlText";
 import { getConfiguredProviders, getBankProviderMap, orderedProvidersForBank } from "../utils/proxyProviders/registry";
 
 const BASE_URL = "https://www.nationstrust.com";
@@ -60,6 +65,9 @@ async function scrapeViaHttp(): Promise<ScrapedOffer[] | null> {
 
   try {
     let listingHtml = "";
+    // Spec 101 AC3: detail pages are fetched directly only — if the listing
+    // itself needed a (paid) proxy, skip them rather than spend a proxy request each.
+    let listingViaProxy = false;
     try {
       listingHtml = await fetchHtmlSessioned(LISTING_URL, cookieJar, BASE_URL, 0);
     } catch (err) {
@@ -71,6 +79,7 @@ async function scrapeViaHttp(): Promise<ScrapedOffer[] | null> {
         try {
           console.log(`[ntb] Direct fetch threw (${lastErr.message}), retrying listing via ${provider.name}...`);
           listingHtml = await provider.fetchHtml(LISTING_URL, "nations_trust_bank");
+          listingViaProxy = true;
           succeeded = true;
           break;
         } catch (e) {
@@ -89,6 +98,7 @@ async function scrapeViaHttp(): Promise<ScrapedOffer[] | null> {
           const proxyHtml = await provider.fetchHtml(LISTING_URL, "nations_trust_bank");
           if (!isBlockPage(proxyHtml)) {
             listingHtml = proxyHtml;
+            listingViaProxy = true;
             break;
           }
           console.warn(`[ntb] Provider ${provider.name} returned blocked page for nations_trust_bank`);
@@ -107,7 +117,21 @@ async function scrapeViaHttp(): Promise<ScrapedOffer[] | null> {
     const cardOffers = parsePromoCards(listingHtml);
     if (cardOffers.length > 0) {
       console.log(`[ntb] HTTP: parsed ${cardOffers.length} offers from listing promo cards`);
-      return cardOffers;
+      if (listingViaProxy) {
+        console.log("[ntb] Listing came via a proxy provider — skipping detail pages (card-only offers)");
+        return cardOffers;
+      }
+      // Spec 101 AC1/AC2: full offer text from each card's detail page.
+      const details = await fetchDetailPages(
+        cardOffers.map((o) => o.sourceUrl),
+        (url) => fetchHtmlSessioned(url, cookieJar, LISTING_URL, 0),
+        { label: "ntb", isValid: (html) => !isBlockPage(html) },
+      );
+      return cardOffers.map((offer) => {
+        const html = details.get(offer.sourceUrl);
+        const description = html ? extractDetailDescription(html) : "";
+        return description ? { ...offer, description } : offer;
+      });
     }
 
     const campaignLinks = extractCampaignLinks(listingHtml);
@@ -384,6 +408,38 @@ function isBlockPage(html: string): boolean {
   );
 }
 
+/**
+ * NTB's own card tags (observed 2026-12-15) → category (spec 101 AC4).
+ * Tags that say nothing about the merchant ("Regional Offers", "Other",
+ * "Private Banking", "Automobile", …) fall through to keyword detection.
+ */
+const TAG_CATEGORY: Record<string, ScrapedOffer["category"]> = {
+  "clothing": "shopping",
+  "jewellery": "shopping",
+  "jewelry": "shopping",
+  "dining": "dining",
+  "homecare & electronics": "homecare",
+  "hotels & resorts": "travel",
+  "travel": "travel",
+  "wellness": "wellness",
+  "online": "online",
+  "supermarket": "groceries",
+  "installments": "installments",
+};
+
+function categoryFromTag(tag: string): ScrapedOffer["category"] | undefined {
+  return TAG_CATEGORY[tag.trim().toLowerCase()];
+}
+
+/**
+ * Full offer text from a promotion detail page's `.description-block`
+ * (spec 101 AC1). Returns "" when the block is missing or empty.
+ */
+export function extractDetailDescription(html: string): string {
+  const block = innerHtmlOfDiv(html, /<div\b[^>]*class=["'][^"']*\bdescription-block\b[^"']*["'][^>]*>/i);
+  return block ? truncateDescription(htmlToStructuredText(block)) : "";
+}
+
 /** Parse offers from the listing page's `promo-box` cards (spec 079). */
 function parsePromoCards(html: string): ScrapedOffer[] {
   const offers: ScrapedOffer[] = [];
@@ -409,10 +465,12 @@ function parsePromoCards(html: string): ScrapedOffer[] {
       bankDisplayName: "Nations Trust Bank",
       title: (offerText || merchant).substring(0, 80),
       merchant,
-      description: truncateDescription(offerText) || undefined,
+      // Card-only fallback (spec 101 AC2): keep the validity line so date
+      // normalisation can still read split ranges the regex above can't.
+      description: truncateDescription([offerText, validity].filter(Boolean).join("\n\n")) || undefined,
       merchantLogoUrl: image,
       ...parseDiscount(extractDiscount(offerText) ?? (offerText.substring(0, 100) || undefined)),
-      category: detectCategory(merchant, `${tag} ${offerText}`),
+      category: categoryFromTag(tag) ?? detectCategory(merchant, `${tag} ${offerText}`),
       validFrom,
       validUntil,
       sourceUrl,
@@ -531,6 +589,7 @@ function detectCategory(merchant: string, offerText: string): ScrapedOffer["cate
   if (/hospital|pharmacy|health|medical|clinic/.test(text)) return "healthcare";
   if (/online|e-commerce|digital/.test(text)) return "online";
   if (/clothing|fashion|apparel|wear/.test(text)) return "shopping";
+  if (/jewel/.test(text)) return "shopping";
   if (/home|furniture|appliance|hardware/.test(text)) return "homecare";
   if (/shopping|retail|boutique/.test(text)) return "shopping";
   return "other";

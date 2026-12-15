@@ -63,6 +63,10 @@ Crawler (GitHub Actions daily cron)
                                           offer descriptions — spec 090
   └── /crawler/utils/truncate.ts        → shared `truncateDescription()` (≤ 2000,
                                           line/sentence/word boundary) — specs 083/090
+  └── /crawler/utils/detailPages.ts     → bounded-concurrency offer detail-page fetch
+                                          (timeout, early stop, direct only — never via
+                                          a proxy) used by NTB + Amex — spec 101
+  └── /crawler/utils/htmlBlock.ts       → `innerHtmlOfDiv()` balanced `<div>` extraction — spec 101
   └── /crawler/utils/normalizeOfferDates.ts → date post-processing between scrape()
                                           and upsert: text dates, fallback rule
                                           (first-seen / rolling +7 days), weekday

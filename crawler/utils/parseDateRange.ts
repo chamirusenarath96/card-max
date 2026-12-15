@@ -71,10 +71,59 @@ const P_MONTH = re(
   `\\b(?:throughout(?:\\s+the\\s+month\\s+of)?|during(?:\\s+the\\s+month\\s+of)?|(?:valid|applicable|available)\\s+(?:in|for|during|throughout)(?:\\s+the\\s+month\\s+of)?|(?:for|in)\\s+the\\s+month\\s+of)\\s+(${MON})\\b(?!\\s*\\d{1,2}(?:st|nd|rd|th)?(?!\\d))(?:,?\\s*(${YEAR}))?`,
 );
 
+// Split day ranges / day lists sharing one month (spec 101 AC8):
+// "3 to 6 and 28 to 31 December", "3rd to 6th and 28th to 31st December",
+// "5th, 12th and 19th December 2026". Needs at least two segments — a single
+// "1st – 31st October" is P_COMPACT's job.
+const ORD = "(?:st|nd|rd|th)?";
+const SEG = `\\d{1,2}${ORD}(?:\\s*${RANGE_SEP}\\s*\\d{1,2}${ORD})?(?![\\d%])`;
+const LIST_SEP = "(?:\\s*,\\s*(?:and\\s+|&\\s*)?|\\s+and\\s+|\\s*&\\s*)";
+const P_SEGMENTS = re(
+  `(?<![\\d%.,/])\\b(${SEG}(?:${LIST_SEP}${SEG})+)\\s*(?:of\\s+)?(${MON})\\b(?:,?\\s*(${YEAR}))?`,
+);
+const P_ONE_SEGMENT = new RegExp(`(\\d{1,2})${ORD}(?:\\s*${RANGE_SEP}\\s*(\\d{1,2})${ORD})?`, "gi");
+
 interface DateParts {
   day: number;
   month: number;
   year?: number;
+}
+
+interface SegmentMatch {
+  /** Inclusive [first, last] day-of-month pairs, in text order. */
+  segments: Array<[number, number]>;
+  month: number;
+  year?: number;
+}
+
+function normalise(text: string): string {
+  return text.replace(/[–—]/g, "-").replace(/\s+/g, " ");
+}
+
+function matchSegments(t: string): SegmentMatch | undefined {
+  const m = t.match(P_SEGMENTS);
+  if (!m) return undefined;
+  const month = monthIndex(m[2]!);
+  if (month === undefined) return undefined;
+  const segments: Array<[number, number]> = [];
+  for (const s of m[1]!.matchAll(P_ONE_SEGMENT)) {
+    const first = +s[1]!;
+    const last = s[2] ? +s[2] : first;
+    if (first >= 1 && last <= 31 && first <= last) segments.push([first, last]);
+  }
+  if (segments.length < 2) return undefined;
+  return { segments, month, year: m[3] ? +m[3] : undefined };
+}
+
+function segmentBounds(seg: SegmentMatch, now: Date): { from: DateParts; until: DateParts } {
+  // Clamp an impossible end day ("31 November") to the month's last day.
+  const monthLength = new Date(Date.UTC(seg.year ?? now.getUTCFullYear(), seg.month + 1, 0)).getUTCDate();
+  const firstDay = Math.min(...seg.segments.map(([a]) => a));
+  const lastDay = Math.min(monthLength, Math.max(...seg.segments.map(([, b]) => b)));
+  return {
+    from: { day: firstDay, month: seg.month, year: seg.year },
+    until: { day: lastDay, month: seg.month, year: seg.year },
+  };
 }
 
 function monthIndex(word: string): number | undefined {
@@ -153,7 +202,14 @@ function resolve(from: DateParts | undefined, until: DateParts | undefined, now:
 
 export function parseDateRange(text: string | undefined, { now }: ParseDateRangeOptions): DateRangeResult {
   if (!text || !text.trim()) return {};
-  const t = text.replace(/[–—]/g, "-").replace(/\s+/g, " ");
+  const t = normalise(text);
+
+  // 0. Split day ranges in one month: "3 to 6 and 28 to 31 December" → 3rd–31st.
+  const seg = matchSegments(t);
+  if (seg) {
+    const { from, until } = segmentBounds(seg, now);
+    return resolve(from, until, now);
+  }
 
   // 1. Explicit range: two full mentions.
   let m = t.match(P_RANGE);
@@ -220,4 +276,28 @@ export function parseDateRange(text: string | undefined, { now }: ParseDateRange
   }
 
   return {};
+}
+
+/**
+ * The exact redeemable days of a split range ("3 to 6 and 28 to 31 December"
+ * → 3,4,5,6,28,29,30,31 December) as sorted "YYYY-MM-DD" strings, using the
+ * same missing-year rule as `parseDateRange`. Undefined when the text has no
+ * split range (a single plain range is not one) — spec 101 AC9/AC10.
+ */
+export function parseDaySegments(text: string | undefined, { now }: ParseDateRangeOptions): string[] | undefined {
+  if (!text || !text.trim()) return undefined;
+  const seg = matchSegments(normalise(text));
+  if (!seg) return undefined;
+  const { from, until } = segmentBounds(seg, now);
+  const year = resolve(from, until, now).validUntil?.getUTCFullYear();
+  if (year === undefined) return undefined;
+
+  const days = new Set<string>();
+  for (const [first, last] of seg.segments) {
+    for (let day = first; day <= last; day++) {
+      const d = utcDate(year, seg.month, day);
+      if (d) days.add(d.toISOString().slice(0, 10));
+    }
+  }
+  return days.size > 0 ? [...days].sort() : undefined;
 }
