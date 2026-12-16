@@ -12,6 +12,7 @@ import {
   createGeminiEmbeddingTransport,
   embedDocuments,
   embedQuery,
+  parseQuotaDetails,
   resetEmbeddingTransportForTests,
   type GeminiEmbedClient,
 } from "./embeddingProfile";
@@ -130,5 +131,44 @@ describe("embedDocuments / embedQuery", () => {
       expect(err).toBeInstanceOf(EmbeddingError);
       expect((err as EmbeddingError).code).toBe("config");
     });
+  });
+});
+
+describe("quota details on 429 (spec 101 AC8)", () => {
+  const GEMINI_429 =
+    '{"error":{"code":429,"message":"You exceeded your current quota ... Please retry in 12.206862925s.",' +
+    '"status":"RESOURCE_EXHAUSTED","details":[{"quotaId":"EmbedContentRequestsPerMinutePerUserPerProjectPerModel-FreeTier"},' +
+    '{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"12s"}]}}';
+
+  it("parses retryDelay and the per-minute scope from a real Gemini 429", () => {
+    expect(parseQuotaDetails(GEMINI_429)).toEqual({ retryAfterMs: 12_000, quotaScope: "minute" });
+  });
+
+  it("falls back to 'retry in Ns' when there is no retryDelay field", () => {
+    expect(parseQuotaDetails("Please retry in 7.5s.")).toEqual({ retryAfterMs: 7_500, quotaScope: "unknown" });
+  });
+
+  it("detects a per-day quota", () => {
+    expect(parseQuotaDetails('"quotaId":"EmbedContentRequestsPerDayPerProjectPerModel-FreeTier"').quotaScope).toBe("day");
+  });
+
+  it("leaves retryAfterMs undefined when the message has no delay", () => {
+    expect(parseQuotaDetails("429 RESOURCE_EXHAUSTED")).toEqual({ retryAfterMs: undefined, quotaScope: "unknown" });
+  });
+
+  it("attaches retryAfterMs and quotaScope to the thrown EmbeddingError", async () => {
+    const transport = vi.fn().mockRejectedValue(Object.assign(new Error(GEMINI_429), { status: 429 }));
+    const err = (await embedDocuments(["x"], transport).catch((e) => e)) as EmbeddingError;
+
+    expect(err.code).toBe("quota");
+    expect(err.retryAfterMs).toBe(12_000);
+    expect(err.quotaScope).toBe("minute");
+  });
+
+  it("keeps the original error as the cause", async () => {
+    const cause = new Error("socket hang up");
+    const err = (await embedDocuments(["x"], vi.fn().mockRejectedValue(cause)).catch((e) => e)) as EmbeddingError;
+    expect(err.cause).toBe(cause);
+    expect(err.quotaScope).toBeUndefined();
   });
 });

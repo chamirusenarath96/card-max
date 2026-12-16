@@ -195,7 +195,7 @@ For a model or dimension change, see §3 "Re-embedding without downtime".
 | Test | Type | AC |
 |------|------|----|
 | eval script computes recall@5 for three strategies on a fixture corpus | unit (`eval.test.ts`) | AC2 |
-| enrichment embeds new offers, skips unchanged hash, re-embeds changed | unit (`crawler/enrichment/embedOffers.test.ts`, mocked provider) | AC3 |
+| embedding job embeds new offers, skips unchanged hash, re-embeds changed | unit (`crawler/enrichment/embedOffers.test.ts`, mocked provider) | AC3 |
 | provider throws/429 mid-batch → logged, remaining offers processed | unit | AC4 |
 | vector helper always adds non-expired pre-filter | unit (`src/lib/.../vectorSearch.test.ts`) | AC5 |
 | `/similar` excludes source + expired; falls back on missing embedding; falls back on `$vectorSearch` throw | unit (`similar/route.test.ts`) | AC5 |
@@ -404,14 +404,16 @@ per IP via the existing Upstash limiter (start at 5 req/min/IP) plus a 503
   `EmbeddingError` with codes `quota` / `provider` / `invalid_response` /
   `config`). Input + hash + stale check: `src/lib/ai/embeddingInput.ts`
   (`EMBEDDING_INPUT_VERSION = 1`); the eval re-exports the same builder.
-- Enrichment: `crawler/enrichment/embedOffers.ts` runs after the summary
-  pass in `crawler/enrichment/run.ts`, over non-expired offers only, batches of
-  100. A `quota`/`config` error stops embedding for the run; any other batch
-  failure is skipped and the remaining batches continue. Vector writes do not
-  touch `updatedAt`.
-- Backfill: `npm run backfill:embeddings` (`scripts/backfill-087-embeddings.ts`).
-  Not a `migrate-*.ts` script, because the CD `migrate` job runs without
-  `GEMINI_API_KEY`. The first enrichment run after deploy does the same work.
+- ~~Enrichment: `embedOffers.ts` runs after the summary pass in `run.ts`~~ —
+  **superseded by spec 101** (2026-12-16). The first production run embedded
+  only 100 of 1,033 offers because it treated Gemini's per-minute 429 as
+  daily exhaustion. Embedding now runs in its own workflow (`embed.yml` →
+  `crawler/enrichment/embedRun.ts`, `npm run embed`): paced to ≤ 80 texts/min
+  and ≤ 900 per run, waits out per-minute 429s, halts on the daily quota, and
+  upserts all vectors after the embed phase. Vector writes still do not touch
+  `updatedAt`.
+- Backfill: the same embedding job (`scripts/backfill-087-embeddings.ts` was
+  removed by spec 101). Dispatch `embed.yml` or run `npm run embed`.
 - AC14: the Mongoose model marks `embedding` as `select: false`, and aggregate
   pipelines spread `OFFER_PUBLIC_PROJECTION` (`src/lib/offers/projection.ts`).
 

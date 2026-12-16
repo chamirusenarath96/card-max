@@ -4,7 +4,6 @@
  */
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 
-const EMBEDDING_SUMMARY = { candidates: 2, stale: 1, embedded: 1, failed: 0, halted: false };
 const runEmbeddingMock = vi.fn();
 
 function mockOffer(overrides: Partial<{ _id: string; title: string }> = {}) {
@@ -22,7 +21,7 @@ function mockOffer(overrides: Partial<{ _id: string; title: string }> = {}) {
 
 describe("enrichment run pipeline", () => {
   beforeEach(() => {
-    runEmbeddingMock.mockReset().mockResolvedValue(EMBEDDING_SUMMARY);
+    runEmbeddingMock.mockReset();
     vi.doMock("./embedOffers", () => ({ runEmbedding: runEmbeddingMock }));
   });
 
@@ -257,8 +256,8 @@ describe("enrichment run pipeline", () => {
     expect(enrichOfferMock.mock.calls.length).toBe(6);
   });
 
-  // Spec 087 Stage 1: embedding runs after enrichment and can never fail the run (AC4)
-  async function runWithEmbedding(): Promise<{ exitSpy: ReturnType<typeof vi.spyOn>; logSpy: ReturnType<typeof vi.spyOn> }> {
+  // Spec 101 AC1: embeddings moved to their own workflow — enrichment never embeds
+  async function runOnce(): Promise<{ exitSpy: ReturnType<typeof vi.spyOn>; logSpy: ReturnType<typeof vi.spyOn> }> {
     process.env.MONGODB_URI = "mongodb://localhost:27017/test";
     process.env.GEMINI_API_KEY = "test-key";
     const exitSpy = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
@@ -292,20 +291,11 @@ describe("enrichment run pipeline", () => {
     return JSON.parse(call![0] as string);
   }
 
-  it("runs the embedding step after enrichment and reports its summary (spec 087 AC3)", async () => {
-    const { exitSpy, logSpy } = await runWithEmbedding();
+  it("does not run the embedding step (spec 101 AC1)", async () => {
+    const { exitSpy, logSpy } = await runOnce();
 
-    expect(runEmbeddingMock).toHaveBeenCalledTimes(1);
+    expect(runEmbeddingMock).not.toHaveBeenCalled();
     expect(exitSpy).toHaveBeenCalledWith(0);
-    expect(loggedSummary(logSpy).embedding).toEqual(EMBEDDING_SUMMARY);
-  });
-
-  it("still exits 0 when the embedding step throws (spec 087 AC4)", async () => {
-    runEmbeddingMock.mockRejectedValue(new Error("Atlas hiccup"));
-
-    const { exitSpy, logSpy } = await runWithEmbedding();
-
-    expect(exitSpy).toHaveBeenCalledWith(0);
-    expect(loggedSummary(logSpy).embedding).toEqual({ error: "Atlas hiccup" });
+    expect(loggedSummary(logSpy)).not.toHaveProperty("embedding");
   });
 });
