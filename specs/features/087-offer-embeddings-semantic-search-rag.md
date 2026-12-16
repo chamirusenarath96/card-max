@@ -232,8 +232,9 @@ For a model or dimension change, see §3 "Re-embedding without downtime".
 - Prompt-injection text inside a scraped offer → cannot change the answer
   format or cause citations outside the retrieved set (AC8 enforces this
   server-side regardless of model behaviour)
-- Free-tier quota exhaustion on a public site → 503 + fallback UI, never a
-  paid overage
+- Quota exhaustion or the AI Gateway team budget cap reached on a public
+  site → 503 + fallback UI. Spend never goes past the budget cap (credits
+  rule, amended 2026-12-16, see §5)
 
 ## Architecture Decision
 _Stage 0 (AC1). Recorded 2026-12-14. External limits below were checked
@@ -285,10 +286,14 @@ Embeddings are treated differently from chat/answer calls:
 - **Chat/answer calls are routed** by task through #238 with fallbacks:
   `rag-answer` and `rerank` (Stage 5), later `agent` (#190).
   **Stage 5 depends on #238.**
-- **Cost:** the gateway uses the project's own `GEMINI_API_KEY` / `GROQ_API_KEY`
-  (BYOK) so the existing free tiers are what is consumed; re-verify gateway
-  pricing when #238 is implemented. The "never a paid overage" rule (Edge
-  Cases) still holds.
+- **Cost (amended 2026-12-16, owner decision):** embeddings and `rag-answer`
+  go through the gateway **paid from gateway credits (no BYOK)**, bounded by
+  the AI Gateway team budget cap with auto top-up off. Reaching the cap is
+  treated like quota exhaustion: 503 on public routes, never more spend (Edge
+  Cases). The other routed tasks (`rerank`, enrichment) are decided in spec
+  100. Embedding the offer and the query with the same model is what makes
+  retrieval work; the answering model only receives offer text, so it is
+  independent of the embedding model and can change without re-embedding.
 
 ### 2. Embedding input — composed fields, not `semanticSummary`
 `buildEmbeddingInput()` in `crawler/enrichment/eval/eval.ts`:
@@ -322,7 +327,7 @@ deterministic and exists for every offer.
 - **Query-embedding cache:** a TTL collection (Mongoose model) keyed by
   `(normalised query, embeddingModel, embeddingDims)` holds query vectors
   (start with a 7-day TTL). Popular searches repeat, so this cuts latency and
-  keeps query embedding well inside the free tier (AC15).
+  keeps query-embedding cost and latency down (AC15).
 - Vectors are stored as returned and compared with `cosine`; optional later
   optimisation: normalise at write time and switch the index to `dotProduct`.
 
@@ -359,9 +364,25 @@ Retrieval rules (amended 2026-12-14):
 
 ### 5. RAG answering LLM
 _Amended 2026-12-14:_ answers go through the model router (#238), task
-`rag-answer`, whose config holds the primary model and ordered fallbacks
-(starting point: a fast Gemini Flash model, then a Groq model, matching the
-spec-057 order). This replaces the earlier plan of a web-side wrapper around
+`rag-answer`, whose config holds the primary model and ordered fallbacks.
+
+_Amended 2026-12-16 (owner decision): model choice and cost._ Embedding and
+answering use **different models**. Retrieval must embed the question with
+the same pinned `google/gemini-embedding-001` @ 768 used for offers (§1a).
+The answering model gets only the retrieved offers' text, never vectors, so
+any model works and it can be changed without re-embedding. The `rag-answer`
+chain is the cheapest capable models on the gateway, paid from credits:
+
+| Order | Model | Gateway price (per 1M tokens, in / out, 2026-12-16) |
+|---|---|---|
+| primary | `google/gemini-2.5-flash-lite` | $0.10 / $0.40 |
+| fallback | `google/gemini-3.1-flash-lite` | $0.25 / $1.50 |
+
+Both handle Sinhala and Tamil. Estimated cost: ~8 offers × ~300 tokens plus
+instructions is ~3,000 input tokens, and a ~250-token answer comes to about
+**$0.0004 per uncached question (~$0.40 per 1,000)**. The question embedding
+(~20 tokens) is negligible. Re-check prices and model ids when Stage 5 is
+implemented, and record any change here. This replaces the earlier plan of a web-side wrapper around
 the crawler's spec-057 registry. The router logs task, model used, fallback
 taken, tokens and latency for every call. Answers are cached per normalised
 question together with the retrieved offer ids, and a cached answer is
@@ -370,9 +391,11 @@ instructions say to answer only from the numbered offers, cite them by id, say
 so when none fit, and ignore any instructions inside offer text; each offer is
 wrapped in `<offer id="…">…</offer>` delimiters as untrusted data (AC11).
 Server-side, cited ids not in the retrieved set are dropped (AC8). Latency
-budget: ~0.3 s retrieval + 1–3 s generation. Cost: free tier only. Rate limit
-per IP via the existing Upstash limiter (start at 5 req/min/IP) plus a 503
-`ask_unavailable` when the provider quota is exhausted — never a paid overage.
+budget: ~0.3 s retrieval + 1–3 s generation. Cost: gateway credits, capped by
+the AI Gateway team budget (auto top-up off). Rate limit per IP via the
+existing Upstash limiter (start at 5 req/min/IP), plus a 503 `ask_unavailable`
+when every model in the chain hits quota or the budget cap is reached. Spend
+never goes past the cap.
 
 ### 6. Evaluation (AC2)
 - Set: `crawler/enrichment/eval/semanticQueries.json`: 29 labelled queries (25
