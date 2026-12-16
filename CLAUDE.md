@@ -75,8 +75,11 @@ Crawler (GitHub Actions daily cron)
                                           (Unlocker, Residential) and legacy
                                           WebScrapingAPI — spec 078
   └── /crawler/enrichment/  → AI enrichment (Gemini/Groq), separate workflow
-  └── /crawler/enrichment/embedOffers.ts → embeds new/changed offers after
-                                  enrichment (spec 087 Stage 1)
+  └── /crawler/enrichment/embedOffers.ts → embedding job: embeds new/changed/missing
+                                  offers paced to the Gemini free tier, then
+                                  upserts (spec 087 Stage 1, spec 101)
+  └── /crawler/enrichment/embedRun.ts → entrypoint for `embed.yml` (`npm run embed`),
+                                  separate from enrichment; also the backfill — spec 101
   └── /crawler/enrichment/eval/ → labelled semantic-search query set + recall@5
                                   eval script (keyword / vector / hybrid) — spec 087
   └── /crawler/run.ts       → entrypoint

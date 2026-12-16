@@ -30,7 +30,7 @@ export const EMBEDDING_BATCH_SIZE = 100;
 export type EmbeddingKind = "document" | "query";
 
 export type EmbeddingErrorCode =
-  /** 429 / RESOURCE_EXHAUSTED — stop embedding for this run, retry next run. */
+  /** 429 / RESOURCE_EXHAUSTED — see `quotaScope` / `retryAfterMs` (spec 101). */
   | "quota"
   /** Any other provider/network failure. */
   | "provider"
@@ -39,14 +39,47 @@ export type EmbeddingErrorCode =
   /** Missing API key. */
   | "config";
 
+/** Which free-tier window a 429 hit (spec 101 AC8). */
+export type QuotaScope = "minute" | "day" | "unknown";
+
+export interface EmbeddingErrorOptions {
+  cause?: unknown;
+  /** For `quota`: how long the provider asked us to wait, when it said. */
+  retryAfterMs?: number;
+  /** For `quota`: per-minute vs per-day limit. */
+  quotaScope?: QuotaScope;
+}
+
 export class EmbeddingError extends Error {
   readonly code: EmbeddingErrorCode;
+  readonly retryAfterMs?: number;
+  readonly quotaScope?: QuotaScope;
 
-  constructor(code: EmbeddingErrorCode, message: string, options?: { cause?: unknown }) {
-    super(message, options);
+  constructor(code: EmbeddingErrorCode, message: string, options: EmbeddingErrorOptions = {}) {
+    super(message, options.cause === undefined ? undefined : { cause: options.cause });
     this.name = "EmbeddingError";
     this.code = code;
+    this.retryAfterMs = options.retryAfterMs;
+    this.quotaScope = options.quotaScope;
   }
+}
+
+/**
+ * Reads the retry delay and quota window out of a Gemini 429 message, e.g.
+ * `"retryDelay":"12s"`, `Please retry in 12.206862925s.`,
+ * `"quotaId":"EmbedContentRequestsPerMinutePerUserPerProjectPerModel-FreeTier"`.
+ * Spec 101 AC8.
+ */
+export function parseQuotaDetails(message: string): { retryAfterMs?: number; quotaScope: QuotaScope } {
+  const delay =
+    /"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/.exec(message) ?? /retry in (\d+(?:\.\d+)?)\s*s/i.exec(message);
+  const retryAfterMs = delay ? Math.ceil(Number(delay[1]) * 1000) : undefined;
+  const quotaScope: QuotaScope = /PerDay/i.test(message)
+    ? "day"
+    : /PerMinute/i.test(message)
+      ? "minute"
+      : "unknown";
+  return { retryAfterMs, quotaScope };
 }
 
 /** Minimal shape of the `@google/genai` client this module needs (injectable in tests). */
@@ -123,11 +156,11 @@ async function embed(
       vectors = await transport(batch, kind);
     } catch (err) {
       if (err instanceof EmbeddingError) throw err;
-      throw new EmbeddingError(
-        isQuotaError(err) ? "quota" : "provider",
-        `Embedding provider call failed: ${(err as Error)?.message ?? String(err)}`,
-        { cause: err }
-      );
+      const message = `Embedding provider call failed: ${(err as Error)?.message ?? String(err)}`;
+      if (isQuotaError(err)) {
+        throw new EmbeddingError("quota", message, { cause: err, ...parseQuotaDetails(message) });
+      }
+      throw new EmbeddingError("provider", message, { cause: err });
     }
     assertVectors(vectors, batch.length);
     out.push(...vectors);

@@ -161,3 +161,39 @@ describe("crawler.yml, enrich.yml, scraper-smoke.yml use composite setup action 
     }
   );
 });
+
+describe("embed.yml — dedicated, free-tier-paced embedding job (spec 101, AC1 + AC7)", () => {
+  const embed = () => readWorkflow("embed.yml");
+
+  it("runs after Offer Enrichment, on a daily cron and on manual dispatch", () => {
+    const wf = embed();
+    expect(wf).toMatch(/workflow_run:\s*\n\s*workflows: \["Offer Enrichment"\]/);
+    expect(wf).toMatch(/schedule:\s*\n\s*- cron: "30 8 \* \* \*"/);
+    expect(wf).toContain("workflow_dispatch:");
+  });
+
+  it("never runs two embedding jobs at once", () => {
+    expect(embed()).toMatch(/concurrency:\s*\n\s*group: offer-embeddings\s*\n\s*cancel-in-progress: false/);
+  });
+
+  it("uses the pinned runner, the composite setup action and npm run embed with free-tier limits", () => {
+    const wf = embed();
+    expect(wf).toContain("runs-on: ubuntu-24.04");
+    expect(wf).toContain("uses: ./.github/actions/setup");
+    expect(wf).not.toContain("actions/setup-node@v4");
+    expect(wf).toContain("run: npm run embed");
+    expect(wf).toContain('EMBED_REQUESTS_PER_MINUTE: "80"');
+    expect(wf).toContain('EMBED_MAX_PER_RUN: "900"');
+  });
+
+  it("opens a bug + urgent + enrichment issue when the job fails", () => {
+    const wf = embed();
+    expect(wf).toContain("if: failure()");
+    expect(wf).toContain("labels: ['bug', 'urgent', 'enrichment']");
+  });
+
+  it("enrich.yml no longer needs to embed (the step left run.ts)", () => {
+    const run = readFileSync(join(ROOT, "crawler", "enrichment", "run.ts"), "utf-8");
+    expect(run).not.toContain("runEmbedding");
+  });
+});

@@ -1,0 +1,76 @@
+name: Offer Embeddings
+
+# Spec 101 — embeds active offers whose vector is missing or stale (spec 087),
+# paced to the Gemini free tier, then upserts the vectors. Covers both the
+# backfill and each day's new/changed offers; re-running is always safe.
+on:
+  # After each enrichment run (new/changed offers come from the crawl).
+  workflow_run:
+    workflows: ["Offer Enrichment"]
+    types:
+      - completed
+
+  # 08:30 UTC — just after Gemini's daily quota resets at Pacific midnight,
+  # so this run and the post-enrichment run (~21:00 UTC) normally use
+  # different quota days. Keeps a backlog moving even if enrichment is idle.
+  schedule:
+    - cron: "30 8 * * *"
+
+  # Manual trigger — on-demand backfill.
+  workflow_dispatch:
+
+# Two runs at once would share one per-minute quota and trip each other's 429s.
+concurrency:
+  group: offer-embeddings
+  cancel-in-progress: false
+
+permissions:
+  issues: write  # required so the "Notify on failure" step can open an issue
+
+jobs:
+  embed:
+    name: Embed Missing/Stale Offers
+    runs-on: ubuntu-24.04  # pinned so every workflow shares one OS — spec 092
+    # 900 texts at 80/min ≈ 12 min, plus 429 waits and the upsert.
+    timeout-minutes: 30
+    environment: Production  # grants access to MONGODB_URI and GEMINI_API_KEY secrets
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup
+
+      - name: Run embedding job
+        run: npm run embed
+        env:
+          MONGODB_URI: ${{ secrets.MONGODB_URI }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          # Gemini free tier: 100 embed requests/min, ~1,000/day (each text counts).
+          EMBED_REQUESTS_PER_MINUTE: "80"
+          EMBED_MAX_PER_RUN: "900"
+
+      - name: Notify on failure (open GitHub Issue)
+        if: failure()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const today = new Date().toISOString().split('T')[0];
+            github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: `[Embeddings] Offer embedding run failed — ${today}`,
+              body: [
+                '## Embedding Job Failure',
+                '',
+                `**Date:** ${today}`,
+                `**Workflow run:** ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
+                '',
+                'Quota limits never fail this job (offers just stay stale for the next run), so this is a setup problem.',
+                '',
+                '### Checklist',
+                '- [ ] Check MONGODB_URI / GEMINI_API_KEY secrets are still valid',
+                '- [ ] Check MongoDB Atlas connectivity',
+                '- [ ] Re-run the workflow manually once fixed — stale offers are picked up automatically',
+              ].join('\n'),
+              labels: ['bug', 'urgent', 'enrichment']
+            });
