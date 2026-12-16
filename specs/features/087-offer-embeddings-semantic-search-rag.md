@@ -7,6 +7,8 @@
 - [x] Spec reviewed (issue labelled `approved`)
 - [x] Implementation started — Stage 0 (research decision, eval set, eval script, RRF helper)
 - [x] Stage 1 — embedding profile module, embeddings + version metadata in enrichment, backfill script
+- [x] Stage 2 — Atlas Vector Search index definition + migration, `$vectorSearch` helper
+- [x] Stage 3 — semantic `/api/offers/{id}/similar` with category fallback
 - [ ] Tests written
 - [ ] Done
 
@@ -137,7 +139,7 @@ For a model or dimension change, see §3 "Re-embedding without downtime".
 - [x] AC4: An embedding provider error or quota exhaustion is logged and the
   enrichment run continues for remaining offers; the crawler workflow is
   never affected
-- [ ] AC5: `/api/offers/{id}/similar` never returns the source offer or an
+- [x] AC5: `/api/offers/{id}/similar` never returns the source offer or an
   expired offer, and returns category-based results when the source offer has
   no embedding or `$vectorSearch` throws
 - [ ] AC6: On the eval set, hybrid search recall@5 ≥ keyword-only recall@5
@@ -166,7 +168,9 @@ For a model or dimension change, see §3 "Re-embedding without downtime".
   contains `embedding` — every `Offer` query used by `src/` projects it out
   (Stages 1–5)
   _(Stage 1 done: model `select: false` + `OFFER_PUBLIC_PROJECTION` in the
-  `$search` pipeline; re-check in each later stage)_
+  `$search` pipeline; Stages 2–3: the `$vectorSearch` pipeline ends with
+  `OFFER_PUBLIC_PROJECTION` and `/similar` strips `embedding`/`vectorScore`;
+  re-check in each later stage)_
 - [ ] AC15: Query embeddings are cached by `(normalised query, model, dims)`
   with a TTL (e.g. a MongoDB TTL collection via a Mongoose model); a repeated
   query within the TTL makes no embedding call (Stage 4)
@@ -174,6 +178,9 @@ For a model or dimension change, see §3 "Re-embedding without downtime".
   results below a minimum similarity score (initial value chosen from the eval
   set and recorded in §4); a query with no result above it returns keyword
   results only (Stages 3–4)
+  _(Stages 2–3 done: `numCandidates` = 10 × limit, `MIN_VECTOR_SCORE` = 0.75
+  provisional — see §4; `/similar` tops up with category matches when too few
+  clear it. Keyword side lands with Stage 4)_
 - [x] AC17: Each stored vector carries `embeddingModel`, `embeddingDims`,
   `embeddingInputVersion`, `embeddingInputHash` and `embeddedAt`; a change to
   any of the first four marks the offer stale (Stage 1)
@@ -335,7 +342,13 @@ Retrieval rules (amended 2026-12-14):
   before fusion, so an off-topic query ("car insurance") returns keyword
   results or "no matching offers" instead of the least-bad neighbours. The
   Stage 2 PR picks the starting value from the eval set and records it here
-  (AC16).
+  (AC16). _Stage 2 (2026-12-16):_ `MIN_VECTOR_SCORE = 0.75` in
+  `src/lib/search/vectorSearch.ts`. Atlas reports `cosine` as
+  (1 + cos) / 2, so this is cosine 0.5. **Provisional:** the automated
+  environment has no `GEMINI_API_KEY`, so it was not derived from the eval
+  set; recalibrate it alongside the §6 vector/hybrid run and before Stage 4
+  relies on it. Too high only costs recall (`/similar` tops up with category
+  matches), never correctness.
 - **Reranking (Stage 5):** for `/api/ask`, the top ~20 fused results are
   reordered by a reranking model through the router (task `rerank`, #238)
   before the top k = 8 go to the LLM. Plain `/api/offers?q=` does not rerank
@@ -402,13 +415,36 @@ per IP via the existing Upstash limiter (start at 5 req/min/IP) plus a 503
 - AC14: the Mongoose model marks `embedding` as `select: false`, and aggregate
   pipelines spread `OFFER_PUBLIC_PROJECTION` (`src/lib/offers/projection.ts`).
 
+### Stage 2–3 implementation notes
+- Index: `OFFER_VECTOR_INDEX` in `src/lib/search/vectorSearch.ts` — name
+  `offers_vector`, `embedding` (768, `cosine`) plus filter fields `isExpired`,
+  `validUntil`, `bank`, `category`, `embeddingModel`, `embeddingDims`.
+  `scripts/migrate-087-vector-index.ts` (run by the CD `migrate` job) creates
+  it, or updates it in place when the checked-in definition changes, through
+  the Mongoose model's search-index helpers. Atlas builds it asynchronously;
+  until it is READY, `/similar` falls back to category matching.
+- Helper: `buildVectorSearchPipeline()` / `vectorSearchOffers()` — the
+  `$vectorSearch` filter always includes `isExpired: false`,
+  `validUntil ≥ start of today (UTC)`, and `embeddingModel`/`embeddingDims`
+  equal to the current profile, so vectors from another profile are never
+  compared (Edge Cases). `numCandidates` = 10 × limit (capped at 10,000), hits
+  below `MIN_VECTOR_SCORE` dropped, excluded ids removed after the vector
+  stage (the limit is over-fetched by that many), `OFFER_PUBLIC_PROJECTION`
+  last.
+- `/api/offers/{id}/similar`: reads the source vector (`+embedding`); if it is
+  from the current profile, returns its nearest neighbours from any
+  bank/category. When there is no current-profile vector or `$vectorSearch`
+  throws, it returns the spec-046 category + date-overlap matches. When fewer
+  than `limit` neighbours clear the min score, it tops up with category matches
+  (excluding ids already returned). Response shape unchanged.
+
 ### Stage tracker
 | Stage | Status |
 |---|---|
 | 0 — research decision, eval set + script, RRF helper | Done in this PR (vector/hybrid eval numbers deferred to Stage 1, see §6) |
-| 1 — embedding profile module, populate embeddings + version metadata, backfill | Code done (see notes above); merge gated on the §6 vector/hybrid eval numbers |
-| 2 — vector index + `$vectorSearch` helper (`numCandidates`, min score, embedding projection) | Not started |
-| 3 — semantic `/similar` | Not started |
+| 1 — embedding profile module, populate embeddings + version metadata, backfill | Done (#239); §6 vector/hybrid eval numbers still pending a run with `GEMINI_API_KEY` |
+| 2 — vector index + `$vectorSearch` helper (`numCandidates`, min score, embedding projection) | Done (min score provisional, see §4) |
+| 3 — semantic `/similar` | Done |
 | 4 — hybrid `?q=` (uses `src/lib/search/hybrid.ts`) + query-embedding cache + eval CI gate | Not started |
 | 5 — `POST /api/ask` + Ask box + rerank | Not started — **blocked on #238 (model router)** |
 
