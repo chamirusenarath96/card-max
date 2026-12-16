@@ -51,6 +51,9 @@ Next.js 16 (App Router) on Vercel
   └── /src/lib/models/      → Mongoose models (derived from Zod schema)
   └── /src/lib/search/hybrid.ts → reciprocal-rank fusion for hybrid keyword +
                                   vector search — spec 087
+  └── /src/lib/search/vectorSearch.ts → Atlas Vector Search index definition +
+                                  `$vectorSearch` helper (non-expired pre-filter,
+                                  numCandidates, min score) — spec 087
   └── /src/lib/ai/embeddingProfile.ts → the one pinned embedding profile
                                   (gemini-embedding-001 @ 768, no fallback) — spec 087
   └── /src/lib/ai/embeddingInput.ts → embedding input text, hash, stale check — spec 087
