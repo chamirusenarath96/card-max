@@ -1,7 +1,7 @@
 name: Offer Embeddings
 
-# Spec 101 — embeds active offers whose vector is missing or stale (spec 087),
-# paced to the Gemini free tier, then upserts the vectors. Covers both the
+# Spec 101 — embeds active offers whose vector is missing or stale (spec 087)
+# through Vercel AI Gateway (spec 100), then upserts the vectors. Covers both the
 # backfill and each day's new/changed offers; re-running is always safe.
 on:
   # After each enrichment run (new/changed offers come from the crawl).
@@ -33,7 +33,7 @@ jobs:
     runs-on: ubuntu-24.04  # pinned so every workflow shares one OS — spec 092
     # 900 texts at 80/min ≈ 12 min, plus 429 waits and the upsert.
     timeout-minutes: 30
-    environment: Production  # grants access to MONGODB_URI and GEMINI_API_KEY secrets
+    environment: Production  # grants access to MONGODB_URI, AI_GATEWAY_API_KEY and GEMINI_API_KEY secrets
 
     steps:
       - uses: actions/checkout@v4
@@ -44,10 +44,13 @@ jobs:
         run: npm run embed
         env:
           MONGODB_URI: ${{ secrets.MONGODB_URI }}
+          # Vercel AI Gateway, paid from credits with a team budget cap (spec 100
+          # embeddings slice). Defaults when set: 1000 texts/min, 5000 per run.
+          AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
+          # Used only while AI_GATEWAY_API_KEY is unset: direct Gemini free tier,
+          # paced to 80 texts/min and 900 per run (spec 101).
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          # Gemini free tier: 100 embed requests/min, ~1,000/day (each text counts).
-          EMBED_REQUESTS_PER_MINUTE: "80"
-          EMBED_MAX_PER_RUN: "900"
+          # Optional overrides: EMBED_REQUESTS_PER_MINUTE, EMBED_MAX_PER_RUN
 
       - name: Notify on failure (open GitHub Issue)
         if: failure()
@@ -65,10 +68,10 @@ jobs:
                 `**Date:** ${today}`,
                 `**Workflow run:** ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
                 '',
-                'Quota limits never fail this job (offers just stay stale for the next run), so this is a setup problem.',
+                'Quota and budget limits never fail this job (offers just stay stale for the next run), so this is a setup problem.',
                 '',
                 '### Checklist',
-                '- [ ] Check MONGODB_URI / GEMINI_API_KEY secrets are still valid',
+                '- [ ] Check MONGODB_URI / AI_GATEWAY_API_KEY secrets are still valid',
                 '- [ ] Check MongoDB Atlas connectivity',
                 '- [ ] Re-run the workflow manually once fixed — stale offers are picked up automatically',
               ].join('\n'),

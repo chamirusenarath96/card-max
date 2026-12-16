@@ -5,9 +5,41 @@
 ## Status
 - [x] Spec drafted
 - [ ] Spec reviewed
-- [ ] Implementation started
+- [x] Implementation started — **embeddings slice only** (2026-12-16, see
+  "Embeddings slice" below); the LLM task router (AC1–AC6, AC10–AC14) is not
+  started
 - [ ] Tests written
 - [ ] Done
+
+## Embeddings slice (implemented first, owner decision 2026-12-16)
+The owner chose to move offer embeddings onto the gateway ahead of the rest of
+this spec, **paid from gateway credits instead of BYOK**:
+- `src/lib/ai/embeddingProfile.ts` gains `createGatewayEmbeddingTransport()`
+  (AI SDK `embedMany` + `gateway.embeddingModel("google/gemini-embedding-001")`,
+  `outputDimensionality: 768` and `taskType` for both the `google` and
+  `vertex` endpoints, `maxRetries: 0`). It is the same pinned model and dims,
+  so the vectors already stored stay valid. Nothing is re-embedded
+- Transport is picked from configuration: the gateway when `AI_GATEWAY_API_KEY`
+  or `VERCEL_OIDC_TOKEN` is set, otherwise direct Gemini (`GEMINI_API_KEY`,
+  free tier). The choice is never a retry after a failed call
+- Gateway errors: 401 → `config` (halt), 402 or a budget/credit 403 → `quota`
+  with scope `day` (halt: the budget cap was reached), 429 → `quota`
+  (wait and retry, spec 101), anything else → `provider`
+- Cost, from live gateway prices on 2026-12-16: `google/gemini-embedding-001`
+  costs $0.15 per 1M input tokens. At ~300 tokens per offer, a full re-embed of
+  ~1,100 offers is ~$0.05, and ~100 new or changed offers a day is ~$0.14 per
+  month. Cheaper models ($0.004–$0.025/M) would save cents but need a full
+  re-embed, a new eval and a re-check of Sinhala/Tamil quality (087 §1), so
+  the pinned model stays
+- **Setup (owner):** create an AI Gateway API key, add it as the
+  `AI_GATEWAY_API_KEY` secret in the GitHub `Production` environment, and set
+  a team AI Gateway budget (for example $1/month) as the hard ceiling. Leave
+  auto top-up off
+- This slice satisfies AC7–AC9 and AC15 for embeddings. AC16 is done for
+  `embed.yml`, `.env.example` and CLAUDE.md; `enrich.yml` gets the key when
+  the LLM router lands
+- Open for the rest of this spec: whether LLM tasks also use credits or stay
+  BYOK (the BYOK bullet below was written before this decision)
 
 ## Purpose
 Enrichment (`semanticSummary`, image condition extraction), spec 087 Stage 5
@@ -152,12 +184,13 @@ None — no user-facing change. Enrichment output on the site is unchanged.
   `AiTimeoutError`.
 - [ ] AC6: Quota (429 / gateway quota) on every model in the chain throws
   `AiQuotaError`; provider 5xx/other failures throw `AiProviderError`.
-- [ ] AC7: `embed()` always requests `google/gemini-embedding-001` with 768
+- [x] AC7 _(embeddings slice)_: `embed()` always requests `google/gemini-embedding-001` with 768
   dimensions and never sends a `models` fallback list or `order`.
-- [ ] AC8: When the embedding call fails, `embed()` throws and makes no second
+- [x] AC8 _(embeddings slice)_: When the embedding call fails, `embed()` throws and makes no second
   call to any other model.
-- [ ] AC9: A returned vector whose length is not 768 raises
-  `EmbeddingProfileMismatchError`.
+- [x] AC9 _(embeddings slice)_: A returned vector whose length is not 768 raises
+  `EmbeddingProfileMismatchError` _(implemented as
+  `EmbeddingError("invalid_response")`, the existing 087 error type)_.
 - [ ] AC10: Every call logs one JSON line with `task`, `requestedModel`,
   `modelUsed`, `fallbackUsed`, `inputTokens`, `outputTokens`, `latencyMs`
   (and `errorType` on failure), and no prompt text or keys.
@@ -171,7 +204,7 @@ None — no user-facing change. Enrichment output on the site is unchanged.
   fallback model as a failure.
 - [ ] AC14: The module works from the crawler runtime: `src/lib/ai/` imports no
   `next/*` module (enforced by a test).
-- [ ] AC15: Gateway auth reads `AI_GATEWAY_API_KEY` when set, otherwise relies
+- [x] AC15 _(embeddings slice)_: Gateway auth reads `AI_GATEWAY_API_KEY` when set, otherwise relies
   on the Vercel OIDC token; when neither is present the module throws a clear
   configuration error at first call (not at import).
 - [ ] AC16: `AI_GATEWAY_API_KEY` is added to `.env.example`, to `enrich.yml`'s

@@ -55,7 +55,8 @@ Next.js 16 (App Router) on Vercel
                                   `$vectorSearch` helper (non-expired pre-filter,
                                   numCandidates, min score) — spec 087
   └── /src/lib/ai/embeddingProfile.ts → the one pinned embedding profile
-                                  (gemini-embedding-001 @ 768, no fallback) — spec 087
+                                  (gemini-embedding-001 @ 768, no fallback) — spec 087;
+                                  called through Vercel AI Gateway — spec 100
   └── /src/lib/ai/embeddingInput.ts → embedding input text, hash, stale check — spec 087
   └── /src/lib/offers/projection.ts → OFFER_PUBLIC_PROJECTION (never ship vectors) — spec 087
 
@@ -114,7 +115,8 @@ Copy `.env.example` to `.env.local` and fill in:
 - `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` — Redis for API rate limiting (omit locally to skip)
 - `VERCEL_REVALIDATION_SECRET` — protects the `/api/revalidate` ISR endpoint
 - `BRANDFETCH_API_KEY` — secondary logo fallback (free tier: 50 calls/month)
-- `GEMINI_API_KEY` — Google Gemini API key for the AI offer-enrichment workflow (`crawler/enrichment/run.ts`) — free-tier eligible, see #95
+- `GEMINI_API_KEY` — Google Gemini API key for the AI offer-enrichment workflow (`crawler/enrichment/run.ts`) — free-tier eligible, see #95. Embeddings use it only when `AI_GATEWAY_API_KEY` is unset
+- `AI_GATEWAY_API_KEY` — Vercel AI Gateway key for offer embeddings (`embed.yml`, spec 100 embeddings slice / spec 101); paid from gateway credits, capped by the team AI Gateway budget. On Vercel the OIDC token is used instead, so it's only needed in GitHub Actions (`Production` environment secret) and locally
 - `GROQ_API_KEY` — optional second, text-only LLM provider for offer enrichment (spec 057) — spills semantic-summary calls to Groq once Gemini's per-minute window is exhausted; omitting it is a fully supported, zero-behavior-change (Gemini-only) configuration
 - `GITHUB_FEEDBACK_TOKEN` — GitHub PAT with `issues:write` scope; used to create issues from feedback
 - `GITHUB_REPO_OWNER` / `GITHUB_REPO_NAME` — defaults to `chamirusenarath96` / `card-max`

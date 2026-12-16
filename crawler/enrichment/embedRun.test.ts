@@ -31,13 +31,29 @@ describe("embedRun main()", () => {
   afterEach(() => {
     delete process.env.MONGODB_URI;
     delete process.env.GEMINI_API_KEY;
+    delete process.env.AI_GATEWAY_API_KEY;
     vi.restoreAllMocks();
   });
 
-  it.each(["MONGODB_URI", "GEMINI_API_KEY"])("returns 1 without connecting when %s is missing", async (key) => {
-    delete process.env[key];
+  it("returns 1 without connecting when MONGODB_URI is missing", async () => {
+    delete process.env.MONGODB_URI;
     expect(await main()).toBe(1);
     expect(connectDb).not.toHaveBeenCalled();
+  });
+
+  it("returns 1 without connecting when no embedding credentials are set", async () => {
+    delete process.env.GEMINI_API_KEY;
+    delete process.env.AI_GATEWAY_API_KEY;
+    delete process.env.VERCEL_OIDC_TOKEN;
+    expect(await main()).toBe(1);
+    expect(connectDb).not.toHaveBeenCalled();
+  });
+
+  it("runs with only AI_GATEWAY_API_KEY set (no Gemini key)", async () => {
+    delete process.env.GEMINI_API_KEY;
+    process.env.AI_GATEWAY_API_KEY = "vck_test";
+    expect(await main()).toBe(0);
+    expect(runEmbedding).toHaveBeenCalledTimes(1);
   });
 
   it("runs the embedding job, logs the summary and disconnects", async () => {

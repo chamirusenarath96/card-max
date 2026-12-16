@@ -119,6 +119,8 @@ beforeEach(() => {
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
   delete process.env.EMBED_REQUESTS_PER_MINUTE;
   delete process.env.EMBED_MAX_PER_RUN;
+  delete process.env.AI_GATEWAY_API_KEY;
+  delete process.env.VERCEL_OIDC_TOKEN;
 });
 
 describe("runEmbedding — what gets embedded (087 AC3, AC17)", () => {
@@ -232,7 +234,21 @@ describe("runEmbedding — free-tier pacing (101 AC2, AC3)", () => {
     expect(summary.deferred).toBe(15);
   });
 
-  it("falls back to the defaults (80/min, 900/run) for invalid env values", async () => {
+  it("uses the gateway defaults (1000/min → batches of 100, 5000/run) when AI_GATEWAY_API_KEY is set", async () => {
+    process.env.AI_GATEWAY_API_KEY = "vck_test";
+    mockOffers(Array.from({ length: 5100 }, (_, i) => offer(`o${i}`)));
+    const transport = okTransport();
+    const time = fakeTime();
+
+    const summary = await runEmbedding({ transport, clock: time.clock, sleep: time.sleep });
+
+    expect(transport.mock.calls[0][0]).toHaveLength(100);
+    expect(summary).toMatchObject({ embedded: 5000, deferred: 100 });
+    // 50 batches at 1000/min → 5 windows → 4 waits.
+    expect(time.sleeps).toHaveLength(4);
+  });
+
+  it("falls back to the direct free-tier defaults (80/min, 900/run) for invalid env values", async () => {
     process.env.EMBED_REQUESTS_PER_MINUTE = "abc";
     process.env.EMBED_MAX_PER_RUN = "-3";
     mockOffers(Array.from({ length: 950 }, (_, i) => offer(`o${i}`)));

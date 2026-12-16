@@ -13,6 +13,9 @@ import {
   embedDocuments,
   embedQuery,
   parseQuotaDetails,
+  createGatewayEmbeddingTransport,
+  selectEmbeddingTransportKind,
+  type EmbedManyFn,
   resetEmbeddingTransportForTests,
   type GeminiEmbedClient,
 } from "./embeddingProfile";
@@ -113,15 +116,18 @@ describe("embedDocuments / embedQuery", () => {
   });
 
   describe("default transport", () => {
-    const saved = process.env.GEMINI_API_KEY;
+    const KEYS = ["GEMINI_API_KEY", "AI_GATEWAY_API_KEY", "VERCEL_OIDC_TOKEN"] as const;
+    const saved = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
     afterEach(() => {
-      if (saved === undefined) delete process.env.GEMINI_API_KEY;
-      else process.env.GEMINI_API_KEY = saved;
+      for (const k of KEYS) {
+        if (saved[k] === undefined) delete process.env[k];
+        else process.env[k] = saved[k];
+      }
       resetEmbeddingTransportForTests();
     });
 
-    it("throws a typed config error when GEMINI_API_KEY is missing", async () => {
-      delete process.env.GEMINI_API_KEY;
+    it("throws a typed config error when neither gateway credentials nor GEMINI_API_KEY are set", async () => {
+      for (const k of KEYS) delete process.env[k];
       resetEmbeddingTransportForTests();
 
       const err = await Promise.resolve()
@@ -170,5 +176,68 @@ describe("quota details on 429 (spec 101 AC8)", () => {
     const err = (await embedDocuments(["x"], vi.fn().mockRejectedValue(cause)).catch((e) => e)) as EmbeddingError;
     expect(err.cause).toBe(cause);
     expect(err.quotaScope).toBeUndefined();
+  });
+});
+
+describe("AI Gateway transport (spec 100 embeddings slice)", () => {
+  it("requests the pinned model with 768 dims, the task type for both Google endpoints, and no SDK retries", async () => {
+    const embed = vi.fn<EmbedManyFn>(async ({ values }) => ({ embeddings: values.map(() => vec()) }));
+    const transport = createGatewayEmbeddingTransport(embed);
+
+    const out = await embedDocuments(["a", "b"], transport);
+
+    expect(out).toHaveLength(2);
+    expect(embed).toHaveBeenCalledTimes(1);
+    const args = embed.mock.calls[0][0];
+    expect(args.model.modelId).toBe("google/gemini-embedding-001");
+    expect(args.values).toEqual(["a", "b"]);
+    expect(args.maxRetries).toBe(0);
+    const expected = { outputDimensionality: 768, taskType: "RETRIEVAL_DOCUMENT" };
+    expect(args.providerOptions).toEqual({ google: expected, vertex: expected });
+  });
+
+  it("uses RETRIEVAL_QUERY for query embeddings", async () => {
+    const embed = vi.fn<EmbedManyFn>(async ({ values }) => ({ embeddings: values.map(() => vec()) }));
+
+    await embedQuery("cheap pizza", createGatewayEmbeddingTransport(embed));
+
+    expect(embed.mock.calls[0][0].providerOptions.google.taskType).toBe("RETRIEVAL_QUERY");
+  });
+
+  it("rejects a full-size 3072-dim vector if the gateway ignores outputDimensionality (no silent mismatch)", async () => {
+    const embed = vi.fn<EmbedManyFn>(async ({ values }) => ({
+      embeddings: values.map(() => new Array<number>(3072).fill(0.1)),
+    }));
+    const err = (await embedDocuments(["a"], createGatewayEmbeddingTransport(embed)).catch((e) => e)) as EmbeddingError;
+    expect(err.code).toBe("invalid_response");
+  });
+
+  it.each([
+    ["429 rate limit (statusCode)", { statusCode: 429, message: "Rate limit exceeded" }, "quota", "unknown"],
+    ["402 out of credits", { statusCode: 402, message: "Payment required" }, "quota", "day"],
+    ["403 budget reached", { statusCode: 403, message: "Team budget exceeded" }, "quota", "day"],
+    ["401 bad key", { statusCode: 401, message: "Authentication failed" }, "config", undefined],
+    ["403 other", { statusCode: 403, message: "Forbidden by access policy" }, "provider", undefined],
+    ["500", { statusCode: 500, message: "Internal server error" }, "provider", undefined],
+  ])("maps gateway %s", async (_name, props, code, scope) => {
+    const embed = vi.fn<EmbedManyFn>().mockRejectedValue(Object.assign(new Error(props.message), props));
+    const err = (await embedDocuments(["a"], createGatewayEmbeddingTransport(embed)).catch((e) => e)) as EmbeddingError;
+
+    expect(err).toBeInstanceOf(EmbeddingError);
+    expect(err.code).toBe(code);
+    expect(err.quotaScope).toBe(scope);
+    expect(embed).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("selectEmbeddingTransportKind", () => {
+  it.each([
+    [{ AI_GATEWAY_API_KEY: "k", GEMINI_API_KEY: "g" }, "gateway"],
+    [{ VERCEL_OIDC_TOKEN: "t" }, "gateway"],
+    [{ GEMINI_API_KEY: "g" }, "gemini-direct"],
+    [{ AI_GATEWAY_API_KEY: "", GEMINI_API_KEY: "g" }, "gemini-direct"], // unset GitHub secret → ""
+    [{}, null],
+  ])("%j → %s", (env, kind) => {
+    expect(selectEmbeddingTransportKind(env as NodeJS.ProcessEnv)).toBe(kind);
   });
 });
