@@ -149,8 +149,9 @@ describe("runEmbedding — what gets embedded (087 AC3, AC17)", () => {
       quotaRetries: 0,
     });
     expect(transport).toHaveBeenCalledTimes(1);
-    expect(transport.mock.calls[0][0]).toEqual([buildEmbeddingInput(offer("new")), buildEmbeddingInput(changed)]);
-    expect(writtenIds()).toEqual(["new", "changed"]);
+    // Changed offers go first (spec 101 AC9).
+    expect(transport.mock.calls[0][0]).toEqual([buildEmbeddingInput(changed), buildEmbeddingInput(offer("new"))]);
+    expect(writtenIds()).toEqual(["changed", "new"]);
   });
 
   it("does nothing when every vector is current", async () => {
@@ -409,6 +410,37 @@ describe("runEmbedding — upsert phase (101 AC5)", () => {
     ).rejects.toThrow("timer exploded");
 
     expect(writtenIds()).toHaveLength(100);
+  });
+});
+
+describe("selectStaleOffers — changed offers first (101 AC9)", () => {
+  it("puts offers whose stored vector is outdated ahead of never-embedded ones, keeping order within each group", () => {
+    const changedA = { ...embeddedOffer("cA"), description: "Now weekdays too." };
+    const changedB = { ...embeddedOffer("cB"), discountLabel: "20% off" };
+    const pending = selectStaleOffers([offer("n1"), changedA, embeddedOffer("same"), offer("n2"), changedB]);
+
+    expect(pending.map((p) => [p.id, p.kind])).toEqual([
+      ["cA", "changed"],
+      ["cB", "changed"],
+      ["n1", "new"],
+      ["n2", "new"],
+    ]);
+  });
+
+  it("treats a vector from an older model/input version as changed", () => {
+    const [p] = selectStaleOffers([{ ...embeddedOffer("old"), embeddingInputVersion: 0 }]);
+    expect(p.kind).toBe("changed");
+  });
+
+  it("spends a capped run on changed offers before the backlog", async () => {
+    const backlog = Array.from({ length: 5 }, (_, i) => offer(`n${i}`));
+    const changed = Array.from({ length: 3 }, (_, i) => ({ ...embeddedOffer(`c${i}`), title: `Edited ${i}` }));
+    mockOffers([...backlog, ...changed]);
+
+    const summary = await run({ transport: okTransport(), maxPerRun: 4 });
+
+    expect(writtenIds()).toEqual(["c0", "c1", "c2", "n0"]);
+    expect(summary).toMatchObject({ embedded: 4, deferred: 4 });
   });
 });
 

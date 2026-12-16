@@ -7,6 +7,8 @@
  * not by enrichment. Each run covers every non-expired offer whose vector is
  * missing or stale (model, dims, input version or input-text hash changed), so
  * the same job handles the backfill and each day's new or changed offers.
+ * Changed offers (vector present, input hash differs) go first, so outdated
+ * vectors are replaced before the never-embedded backlog is worked through.
  *
  * Phase 1 (embed): calls the provider in batches of `min(100, rpm)` and never
  * sends more than `requestsPerMinute` texts in any rolling 60 s window, or more
@@ -63,6 +65,8 @@ interface PendingEmbed {
   label: string;
   text: string;
   hash: string;
+  /** `changed`: has a vector whose input no longer matches; `new`: never embedded. */
+  kind: "changed" | "new";
 }
 
 interface EmbeddedOffer {
@@ -111,13 +115,21 @@ function positiveIntFromEnv(name: string, fallback: number): number {
   return Number.isInteger(n) && n > 0 ? n : fallback;
 }
 
+/**
+ * Stale offers in the order they get embedded (spec 101 AC9): offers that
+ * already have a vector whose input changed come first, because that vector
+ * is being served with outdated text; never-embedded offers (new offers and
+ * the backlog) follow. Order within each group is kept.
+ */
 export function selectStaleOffers(docs: readonly CandidateDoc[]): PendingEmbed[] {
-  return docs.flatMap((doc) => {
+  const pending = docs.flatMap((doc): PendingEmbed[] => {
     const text = buildEmbeddingInput(doc);
     const hash = hashEmbeddingInput(text);
     if (!isEmbeddingStale(doc, hash)) return [];
-    return [{ id: String(doc._id), label: `[${doc.bank}] ${doc.merchant} — "${doc.title}"`, text, hash }];
+    const kind = doc.embeddingInputHash ? "changed" : "new";
+    return [{ id: String(doc._id), label: `[${doc.bank}] ${doc.merchant} — "${doc.title}"`, text, hash, kind }];
   });
+  return [...pending.filter((p) => p.kind === "changed"), ...pending.filter((p) => p.kind === "new")];
 }
 
 /**
@@ -280,8 +292,10 @@ export async function runEmbedding(options: RunEmbeddingOptions = {}): Promise<E
     halted: false,
     quotaRetries: 0,
   };
+  const changed = stale.filter((p) => p.kind === "changed").length;
   console.log(
-    `[embedding] ${stale.length} of ${docs.length} active offer(s) need (re-)embedding; ` +
+    `[embedding] ${stale.length} of ${docs.length} active offer(s) need (re-)embedding ` +
+      `(${changed} changed first, ${stale.length - changed} never embedded); ` +
       `this run: ${pending.length} (cap ${maxPerRun}, ${requestsPerMinute}/min)`
   );
 

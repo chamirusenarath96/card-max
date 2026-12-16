@@ -96,6 +96,11 @@ clears (087 Stage 3).
   `urgent` + `enrichment` issue
 - [x] AC8: `EmbeddingError` with code `quota` carries `retryAfterMs` and a
   `quotaScope` (`minute` / `day` / `unknown`), parsed from the Gemini error
+- [x] AC9: Changed offers go first. An offer that already has a vector whose
+  input hash, model, dims or input version no longer matches is embedded
+  before never-embedded offers (new offers and the backlog), keeping DB order
+  within each group. Under the per-run cap, outdated vectors are therefore
+  replaced before the backlog. The run log shows both counts
 
 ## Test Cases
 
@@ -113,6 +118,7 @@ clears (087 Stage 3).
 | a failed chunk write counts as failed, and other chunks are still written | unit | AC5 |
 | provider error / wrong-dimension response skips the batch | unit | AC6 |
 | entrypoint: missing env → 1 without connecting; success → 0 and disconnect; embed throws → disconnect + rethrow | unit (`crawler/enrichment/embedRun.test.ts`) | AC7 |
+| changed offers ordered before never-embedded; older-version vector counts as changed; capped run spends its budget on changed first | unit (`crawler/enrichment/embedOffers.test.ts`) | AC9 |
 | `EmbeddingError` parses `retryDelay`, "retry in Ns" and `PerDay` quota ids | unit (`src/lib/ai/embeddingProfile.test.ts`) | AC8 |
 
 ## Edge Cases
@@ -120,6 +126,14 @@ clears (087 Stage 3).
   after enrichment (~21:00 UTC) and on the 08:30 UTC cron, just after the
   Pacific-midnight reset of the daily quota, so the two runs normally fall in
   different quota days
+- The crawler updates an offer that already has a vector (`upsertOffers` `$set`s
+  fields and leaves the vector in place): the input hash no longer matches, so
+  the offer is stale and goes first in the next run (AC9). Until then
+  `/similar` ranks it by its previous vector. We keep that vector rather than
+  removing it, because removing it would drop the offer from semantic results
+  entirely. A title or merchant change creates a new document (the upsert
+  match key) and expires the old one, and the vector index filters out
+  expired offers
 - An offer edited between the read and the write: the stored hash is the one
   from read time, so the next run sees the new text as stale and re-embeds it
 - The job crashes in the embed phase: an unexpected throw still runs the upsert
