@@ -63,7 +63,12 @@ function AccordionContent({
   return (
     <AccordionPrimitive.Content
       data-slot="accordion-content"
-      className="overflow-hidden text-sm data-open:animate-accordion-down data-closed:animate-accordion-up"
+      // `overflow-clip`, not `overflow-hidden` (spec 096): a hidden-overflow box is
+      // still a scroll container, so focusing a chip that the expand animation has
+      // only partly revealed scrolls the content mid-click. The chip then moves
+      // out from under the pointer and the click is lost. `clip` clips the same
+      // way but can't be scrolled.
+      className="overflow-clip text-sm data-open:animate-accordion-down data-closed:animate-accordion-up"
       {...props}
     >
       <div

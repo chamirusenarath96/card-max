@@ -15,6 +15,7 @@ import Link from "next/link";
 import { Logo } from "@/components/brand/Logo";
 import type { Offer } from "../../specs/data/offer.schema";
 import type { Pagination } from "@/components/cards";
+import { offerListHeading } from "@/lib/offers/offerListHeading";
 
 // ISR: serve cached HTML from CDN for 60 s, then revalidate in background.
 // Short enough to keep data fresh; long enough that most cold-start visitors
@@ -94,15 +95,6 @@ const fetchOffers = cache(async (params: SearchParams): Promise<ApiResponse> => 
   return res.json();
 });
 
-const BANK_LABEL: Record<string, string> = {
-  commercial_bank: "Commercial Bank",
-  sampath_bank: "Sampath Bank",
-  hnb: "HNB",
-  nations_trust_bank: "Nations Trust Bank",
-  amex_ntb: "American Express",
-  bank_of_ceylon: "Bank of Ceylon",
-};
-
 function GridOnlySkeleton() {
   return (
     <div data-testid="offer-grid-skeleton" className="grid grid-cols-1 gap-8 md:grid-cols-2 lg:grid-cols-3">
@@ -163,13 +155,12 @@ export default async function HomePage({ searchParams }: PageProps) {
     (raw.sort && raw.sort !== "latest");
 
   // Page heading: specific bank name only when exactly one bank is selected.
-  const headingTitle = raw.q
-    ? `Results for "${raw.q}"`
-    : activeBanks.length === 1
-      ? `${BANK_LABEL[activeBanks[0]!] ?? "Bank"} Offers`
-      : hasActiveFilters
-        ? "Filtered Offers"
-        : "All Offers";
+  // Names come from BANK_METADATA so no bank can be missing (spec 096).
+  const headingTitle = offerListHeading({
+    q: raw.q,
+    banks: activeBanks,
+    hasActiveFilters: Boolean(hasActiveFilters),
+  });
 
   const session = await auth();
 
@@ -254,7 +245,10 @@ export default async function HomePage({ searchParams }: PageProps) {
               data-testid="filter-section"
             >
               <div>
-                <h2 className="text-2xl font-bold tracking-tight md:text-3xl lg:text-4xl">
+                <h2
+                  data-testid="offer-list-heading"
+                  className="text-2xl font-bold tracking-tight md:text-3xl lg:text-4xl"
+                >
                   {headingTitle}
                 </h2>
                 <Suspense fallback={<Skeleton className="mt-1.5 h-5 w-32 rounded" />}>
