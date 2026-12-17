@@ -138,3 +138,24 @@ describe("vectorSearchOffers", () => {
     await expect(vectorSearchOffers({ queryVector: VECTOR, limit: 3 })).rejects.toThrow("index not found");
   });
 });
+
+describe("buildVectorSearchPipeline — postFilter (Stage 4)", () => {
+  it("adds the post-filter as a $match after the min-score stage", () => {
+    const pipeline = buildVectorSearchPipeline({
+      queryVector: VECTOR,
+      limit: 50,
+      postFilter: { offerType: "percentage" },
+      now: NOW,
+    }) as unknown as Stage[];
+    const minScoreIdx = pipeline.findIndex((s) => "$match" in s && "vectorScore" in s.$match);
+    const postIdx = pipeline.findIndex((s) => "$match" in s && "offerType" in s.$match);
+    expect(postIdx).toBe(minScoreIdx + 1);
+    // the non-expired pre-filter is still inside $vectorSearch
+    expect(JSON.stringify(stage(pipeline, "$vectorSearch").filter)).toContain('"isExpired":false');
+  });
+
+  it("omits an empty post-filter", () => {
+    const pipeline = buildVectorSearchPipeline({ queryVector: VECTOR, limit: 5, postFilter: {}, now: NOW }) as unknown as Stage[];
+    expect(pipeline.filter((s) => "$match" in s)).toHaveLength(1);
+  });
+});

@@ -51,6 +51,12 @@ Next.js 16 (App Router) on Vercel
   └── /src/lib/models/      → Mongoose models (derived from Zod schema)
   └── /src/lib/search/hybrid.ts → reciprocal-rank fusion for hybrid keyword +
                                   vector search — spec 087
+  └── /src/lib/search/hybridSearch.ts → hybrid `/api/offers?q=`: RRF of `$search` +
+                                  `$vectorSearch`, exact pagination, keyword-only
+                                  when no vector hits — spec 087 Stage 4
+  └── /src/lib/search/queryEmbedding.ts → query vectors via the pinned profile,
+                                  1.5 s timeout, 7-day TTL cache (`QueryEmbedding`
+                                  model) — spec 087 Stage 4
   └── /src/lib/search/vectorSearch.ts → Atlas Vector Search index definition +
                                   `$vectorSearch` helper (non-expired pre-filter,
                                   numCandidates, min score) — spec 087
@@ -80,8 +86,9 @@ Crawler (GitHub Actions daily cron)
                                   upserts (spec 087 Stage 1, spec 101)
   └── /crawler/enrichment/embedRun.ts → entrypoint for `embed.yml` (`npm run embed`),
                                   separate from enrichment; also the backfill — spec 101
-  └── /crawler/enrichment/eval/ → labelled semantic-search query set + recall@5
-                                  eval script (keyword / vector / hybrid) — spec 087
+  └── /crawler/enrichment/eval/ → labelled semantic-search query set + recall@5 /
+                                  MRR@10 eval script (keyword / vector / hybrid),
+                                  `baseline.json` + `search-eval.yml` PR gate — spec 087
   └── /crawler/run.ts       → entrypoint
 
 Specs (source of truth before code)

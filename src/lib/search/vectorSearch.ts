@@ -56,6 +56,12 @@ export interface VectorSearchOptions {
   /** Extra conditions ANDed into the `$vectorSearch` filter (indexed filter fields only). */
   filter?: Record<string, unknown>;
   minScore?: number;
+  /**
+   * Arbitrary `$match` applied after the vector stage (e.g. the `/api/offers`
+   * filters on non-indexed fields such as `offerType` — Stage 4). It can only
+   * narrow the `limit` nearest hits, never widen them.
+   */
+  postFilter?: Record<string, unknown>;
   /** Clock for the non-expired pre-filter (tests). */
   now?: Date;
 }
@@ -83,6 +89,7 @@ export function buildVectorSearchPipeline({
   excludeIds = [],
   filter,
   minScore = MIN_VECTOR_SCORE,
+  postFilter,
   now = new Date(),
 }: VectorSearchOptions): PipelineStage[] {
   if (queryVector.length !== EMBEDDING_DIMS) {
@@ -112,6 +119,9 @@ export function buildVectorSearchPipeline({
     { $addFields: { vectorScore: { $meta: "vectorSearchScore" } } },
     { $match: { vectorScore: { $gte: minScore } } },
   ];
+  if (postFilter && Object.keys(postFilter).length > 0) {
+    pipeline.push({ $match: postFilter });
+  }
   if (excludeIds.length > 0) {
     // Compare as strings so callers can pass plain hex ids.
     pipeline.push({ $match: { $expr: { $not: { $in: [{ $toString: "$_id" }, excludeIds] } } } });

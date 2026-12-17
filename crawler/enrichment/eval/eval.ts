@@ -125,10 +125,12 @@ export function cosineSimilarity(a: readonly number[], b: readonly number[]): nu
 export function vectorRank(
   queryVector: readonly number[],
   offerVectors: ReadonlyMap<string, readonly number[]>,
-  limit?: number
+  limit?: number,
+  minCosine?: number
 ): string[] {
   const ranked = [...offerVectors.entries()]
     .map(([id, v], index) => ({ id, score: cosineSimilarity(queryVector, v), index }))
+    .filter((r) => minCosine === undefined || r.score >= minCosine)
     .sort((a, b) => b.score - a.score || a.index - b.index)
     .map((r) => r.id);
   return limit === undefined ? ranked : ranked.slice(0, limit);
@@ -157,11 +159,35 @@ export function recallAtK(
   return hit / present.length;
 }
 
+/**
+ * Reciprocal rank (MRR@k contribution) for one query: 1 / rank of the first
+ * top-k offer that matches any *present* expected label, 0 when none does,
+ * `null` when no expected label is present in the corpus (AC18).
+ */
+export function reciprocalRankAtK(
+  rankedIds: readonly string[],
+  offersById: ReadonlyMap<string, EvalOffer>,
+  expected: readonly ExpectedMatch[],
+  corpus: readonly EvalOffer[],
+  k = 10
+): number | null {
+  const present = expected.filter((e) => corpus.some((o) => matchesExpected(o, e)));
+  if (present.length === 0) return null;
+  const top = rankedIds.slice(0, k);
+  for (let i = 0; i < top.length; i++) {
+    const offer = offersById.get(top[i]);
+    if (offer && present.some((e) => matchesExpected(offer, e))) return 1 / (i + 1);
+  }
+  return 0;
+}
+
 export interface QueryResult {
   id: string;
   query: string;
   lang: EvalQuery["lang"];
   recall: Record<Strategy, number>;
+  /** Reciprocal rank within the top `mrrK` (AC18). */
+  rr: Record<Strategy, number>;
 }
 
 export interface EvalReport {
@@ -170,6 +196,9 @@ export interface EvalReport {
   evaluated: number;
   skipped: string[];
   meanRecall: Record<Strategy, number>;
+  /** Depth for MRR (AC18: MRR@10). */
+  mrrK: number;
+  meanMrr: Record<Strategy, number>;
   perQuery: QueryResult[];
 }
 
@@ -182,6 +211,18 @@ export interface EvaluateOptions {
   rrfK?: number;
   /** Candidate depth per list before fusion. */
   candidates?: number;
+  /** MRR depth (default 10). */
+  mrrK?: number;
+  /**
+   * Precomputed offer vectors (e.g. read from Atlas, Stage 4 CI gate). When
+   * given, only the queries are embedded with `embed`.
+   */
+  offerVectors?: ReadonlyMap<string, readonly number[]>;
+  /**
+   * Drop vector hits below this Atlas-scale cosine score ((1 + cos) / 2),
+   * mirroring `MIN_VECTOR_SCORE` in production (AC16). Omit to keep all.
+   */
+  minVectorScore?: number;
 }
 
 export async function evaluate({
@@ -191,14 +232,21 @@ export async function evaluate({
   k = 5,
   rrfK = DEFAULT_RRF_K,
   candidates = 50,
+  mrrK = 10,
+  offerVectors: precomputed,
+  minVectorScore,
 }: EvaluateOptions): Promise<EvalReport> {
   const offersById = new Map(offers.map((o) => [o._id, o]));
 
-  let offerVectors: Map<string, number[]> | undefined;
+  let offerVectors: ReadonlyMap<string, readonly number[]> | undefined;
   let queryVectors: number[][] | undefined;
   if (embed) {
-    const docVecs = await embed(offers.map(buildEmbeddingInput), "document");
-    offerVectors = new Map(offers.map((o, i) => [o._id, docVecs[i]]));
+    if (precomputed) {
+      offerVectors = precomputed;
+    } else {
+      const docVecs = await embed(offers.map(buildEmbeddingInput), "document");
+      offerVectors = new Map(offers.map((o, i) => [o._id, docVecs[i]]));
+    }
     queryVectors = await embed(
       queries.map((q) => q.query),
       "query"
@@ -210,8 +258,11 @@ export async function evaluate({
 
   queries.forEach((q, i) => {
     const keyword = keywordRank(q.query, offers).slice(0, candidates);
+    const minCosine = minVectorScore === undefined ? undefined : 2 * minVectorScore - 1;
     const vector =
-      offerVectors && queryVectors ? vectorRank(queryVectors[i], offerVectors, candidates) : [];
+      offerVectors && queryVectors
+        ? vectorRank(queryVectors[i], offerVectors, candidates, minCosine)
+        : [];
     const hybrid = offerVectors ? fuseRankedIds([keyword, vector], candidates, rrfK) : [];
 
     const kw = recallAtK(keyword, offersById, q.expected, offers, k);
@@ -228,11 +279,18 @@ export async function evaluate({
         vector: offerVectors ? (recallAtK(vector, offersById, q.expected, offers, k) ?? 0) : Number.NaN,
         hybrid: offerVectors ? (recallAtK(hybrid, offersById, q.expected, offers, k) ?? 0) : Number.NaN,
       },
+      rr: {
+        keyword: reciprocalRankAtK(keyword, offersById, q.expected, offers, mrrK) ?? 0,
+        vector: offerVectors ? (reciprocalRankAtK(vector, offersById, q.expected, offers, mrrK) ?? 0) : Number.NaN,
+        hybrid: offerVectors ? (reciprocalRankAtK(hybrid, offersById, q.expected, offers, mrrK) ?? 0) : Number.NaN,
+      },
     });
   });
 
   const mean = (s: Strategy) =>
     perQuery.length === 0 ? Number.NaN : perQuery.reduce((sum, r) => sum + r.recall[s], 0) / perQuery.length;
+  const meanRr = (s: Strategy) =>
+    perQuery.length === 0 ? Number.NaN : perQuery.reduce((sum, r) => sum + r.rr[s], 0) / perQuery.length;
 
   return {
     k,
@@ -240,6 +298,8 @@ export async function evaluate({
     evaluated: perQuery.length,
     skipped,
     meanRecall: { keyword: mean("keyword"), vector: mean("vector"), hybrid: mean("hybrid") },
+    mrrK,
+    meanMrr: { keyword: meanRr("keyword"), vector: meanRr("vector"), hybrid: meanRr("hybrid") },
     perQuery,
   };
 }
@@ -247,9 +307,12 @@ export async function evaluate({
 /** Human-readable report, one line per strategy plus per-query detail. */
 export function formatReport(report: EvalReport): string {
   const pct = (n: number) => (Number.isNaN(n) ? "n/a" : `${(n * 100).toFixed(1)}%`);
+  const fmt = (n: number) => (Number.isNaN(n) ? "n/a" : n.toFixed(3));
   const lines = [
     `recall@${report.k} over ${report.evaluated} queries (RRF k=${report.rrfK}; skipped ${report.skipped.length}: ${report.skipped.join(", ") || "none"})`,
-    ...STRATEGIES.map((s) => `  ${s.padEnd(8)} ${pct(report.meanRecall[s])}`),
+    ...STRATEGIES.map(
+      (s) => `  ${s.padEnd(8)} ${pct(report.meanRecall[s])}   MRR@${report.mrrK} ${fmt(report.meanMrr[s])}`
+    ),
     "",
     "per query (keyword / vector / hybrid):",
     ...report.perQuery.map(
@@ -259,3 +322,66 @@ export function formatReport(report: EvalReport): string {
   ];
   return lines.join("\n");
 }
+
+// ── Baseline + CI gate (AC18) ────────────────────────────────────────────────
+
+/** Recorded eval numbers (`baseline.json`). `null` = not measured yet. */
+export interface EvalBaseline {
+  recordedAt: string;
+  source: string;
+  queries: number;
+  recallAt5: Record<Strategy, number | null>;
+  mrrAt10: Record<Strategy, number | null>;
+}
+
+/** AC18: CI fails when hybrid recall@5 drops more than this many points. */
+export const MAX_HYBRID_RECALL_DROP_POINTS = 5;
+
+export interface GateResult {
+  status: "pass" | "fail" | "skipped";
+  message: string;
+}
+
+const nullIfNaN = (n: number): number | null => (Number.isNaN(n) ? null : Math.round(n * 1000) / 1000);
+
+/** Turns a report into a baseline record (for `--write-baseline`). */
+export function toBaseline(report: EvalReport, source: string, recordedAt: string): EvalBaseline {
+  const pick = (m: Record<Strategy, number>) => ({
+    keyword: nullIfNaN(m.keyword),
+    vector: nullIfNaN(m.vector),
+    hybrid: nullIfNaN(m.hybrid),
+  });
+  return {
+    recordedAt,
+    source,
+    queries: report.evaluated,
+    recallAt5: pick(report.meanRecall),
+    mrrAt10: pick(report.meanMrr),
+  };
+}
+
+/**
+ * AC18 gate: fails when hybrid recall@5 is more than
+ * `MAX_HYBRID_RECALL_DROP_POINTS` points below the baseline. Skipped (not
+ * failed) when either side has no hybrid number yet.
+ */
+export function checkBaseline(
+  report: EvalReport,
+  baseline: EvalBaseline,
+  maxDropPoints = MAX_HYBRID_RECALL_DROP_POINTS
+): GateResult {
+  const base = baseline.recallAt5.hybrid;
+  const now = report.meanRecall.hybrid;
+  if (base === null) {
+    return { status: "skipped", message: "no hybrid recall@5 baseline recorded yet — gate skipped" };
+  }
+  if (Number.isNaN(now)) {
+    return { status: "skipped", message: "hybrid recall@5 not measured (no embeddings) — gate skipped" };
+  }
+  const dropPoints = (base - now) * 100;
+  const summary = `hybrid recall@5 ${(now * 100).toFixed(1)}% vs baseline ${(base * 100).toFixed(1)}%`;
+  return dropPoints > maxDropPoints
+    ? { status: "fail", message: `${summary}: dropped ${dropPoints.toFixed(1)} points (limit ${maxDropPoints})` }
+    : { status: "pass", message: summary };
+}
+

@@ -40,6 +40,20 @@ const {
   return { mockAggregate, mockLean, mockSkip, mockSort, mockFind, mockCount, mockEstimatedCount };
 });
 
+// Spec 087 Stage 4 — query embedding + hybrid search are mocked per test.
+const { mockGetQueryEmbedding, mockRunHybridSearch } = vi.hoisted(() => ({
+  mockGetQueryEmbedding: vi.fn(),
+  mockRunHybridSearch: vi.fn(),
+}));
+
+vi.mock("@/lib/search/queryEmbedding", () => ({
+  getQueryEmbedding: mockGetQueryEmbedding,
+}));
+
+vi.mock("@/lib/search/hybridSearch", () => ({
+  runHybridSearch: mockRunHybridSearch,
+}));
+
 vi.mock("@/lib/db/connect", () => ({
   dbConnect: vi.fn().mockResolvedValue(undefined),
 }));
@@ -103,6 +117,8 @@ describe("GET /api/offers", () => {
     mockLean.mockResolvedValue([makeOffer()]);
     mockCount.mockResolvedValue(1);
     mockEstimatedCount.mockResolvedValue(1);
+    // Default: no query embedding → keyword-only (spec 087 AC7)
+    mockGetQueryEmbedding.mockResolvedValue(null);
     // aggregate is NOT set up here — each Atlas Search test configures its own mock
     // so that mockResolvedValueOnce queues don't cross-contaminate tests
   });
@@ -705,5 +721,114 @@ describe("GET /api/offers", () => {
     expect(res.status).toBe(500);
     const body = await res.json();
     expect(body.error).toBe("Internal server error");
+  });
+});
+
+// ── Spec 087 Stage 4 — hybrid keyword + vector search ───────────────────────
+
+describe("GET /api/offers?q= hybrid search (spec 087 Stage 4)", () => {
+  const VECTOR = Array.from({ length: 768 }, () => 0.01);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockLean.mockResolvedValue([makeOffer()]);
+    mockCount.mockResolvedValue(1);
+    mockGetQueryEmbedding.mockResolvedValue(null);
+  });
+
+  it("serves fused results when the query embeds and vector hits exist", async () => {
+    mockGetQueryEmbedding.mockResolvedValue(VECTOR);
+    mockRunHybridSearch.mockResolvedValue({
+      raw: [makeOffer({ _id: "64a000000000000000000009", title: "Seafood night" })],
+      total: 1,
+      fused: 1,
+      vectorHits: 1,
+    });
+
+    const res = await GET(makeRequest({ q: "cheap seafood dinner" }));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.data[0]._id).toBe("64a000000000000000000009");
+    expect(body.pagination).toMatchObject({ page: 1, limit: 20, total: 1, totalPages: 1 });
+
+    expect(mockGetQueryEmbedding).toHaveBeenCalledWith("cheap seafood dinner");
+    const opts = mockRunHybridSearch.mock.calls[0]![0] as Record<string, unknown>;
+    expect(opts.queryVector).toBe(VECTOR);
+    expect(opts.skip).toBe(0);
+    expect(opts.limit).toBe(20);
+    expect(opts.filter).toMatchObject({ isExpired: false });
+    expect((opts.searchStage as Record<string, { index: string }>).$search.index).toBe("offers_search");
+    // The keyword-only aggregate is not run when hybrid served the page
+    expect(mockAggregate).not.toHaveBeenCalled();
+  });
+
+  it("passes page offsets through to hybrid search", async () => {
+    mockGetQueryEmbedding.mockResolvedValue(VECTOR);
+    mockRunHybridSearch.mockResolvedValue({ raw: [], total: 45, fused: 45, vectorHits: 10 });
+
+    const res = await GET(makeRequest({ q: "gym", page: "3", limit: "20" }));
+    const body = await res.json();
+    expect((mockRunHybridSearch.mock.calls[0]![0] as { skip: number }).skip).toBe(40);
+    expect(body.pagination).toMatchObject({ page: 3, total: 45, totalPages: 3 });
+  });
+
+  // AC7: embedding failure → keyword-only with the same response shape, no 5xx
+  it("falls back to keyword-only when the query can't be embedded (AC7)", async () => {
+    mockGetQueryEmbedding.mockResolvedValue(null);
+    mockAggregate.mockResolvedValueOnce([makeOffer()]).mockResolvedValueOnce([{ total: 1 }]);
+
+    const res = await GET(makeRequest({ q: "pizza" }));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(Object.keys(body).sort()).toEqual(["_timing", "data", "pagination"]);
+    expect(body.data).toHaveLength(1);
+    expect(mockRunHybridSearch).not.toHaveBeenCalled();
+    expect(mockAggregate).toHaveBeenCalledTimes(2);
+  });
+
+  it("falls back to keyword-only when the embedding helper rejects (AC7)", async () => {
+    mockGetQueryEmbedding.mockRejectedValue(new Error("boom"));
+    mockAggregate.mockResolvedValueOnce([makeOffer()]).mockResolvedValueOnce([{ total: 1 }]);
+
+    const res = await GET(makeRequest({ q: "pizza" }));
+    expect(res.status).toBe(200);
+    expect((await res.json()).data).toHaveLength(1);
+    expect(mockRunHybridSearch).not.toHaveBeenCalled();
+  });
+
+  // AC16: no vector hit above the min score → keyword results only
+  it("serves keyword results when hybrid search finds no vector hits (AC16)", async () => {
+    mockGetQueryEmbedding.mockResolvedValue(VECTOR);
+    mockRunHybridSearch.mockResolvedValue(null);
+    mockAggregate.mockResolvedValueOnce([makeOffer()]).mockResolvedValueOnce([{ total: 1 }]);
+
+    const res = await GET(makeRequest({ q: "car insurance" }));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.data).toHaveLength(1);
+    expect(body.pagination.total).toBe(1);
+    expect(mockAggregate).toHaveBeenCalledTimes(2);
+  });
+
+  it("uses the regex fallback (no 5xx) when keyword search inside hybrid throws", async () => {
+    mockGetQueryEmbedding.mockResolvedValue(VECTOR);
+    mockRunHybridSearch.mockRejectedValue(new Error("$search index not found"));
+
+    const res = await GET(makeRequest({ q: "pizza" }));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.data).toHaveLength(1);
+    expect(mockFind).toHaveBeenCalled();
+  });
+
+  // AC14: hybrid results never carry vectors to the client
+  it("does not leak embedding fields from hybrid results", async () => {
+    mockGetQueryEmbedding.mockResolvedValue(VECTOR);
+    mockRunHybridSearch.mockResolvedValue({ raw: [makeOffer()], total: 1, fused: 1, vectorHits: 1 });
+
+    const res = await GET(makeRequest({ q: "pizza" }));
+    const body = await res.json();
+    expect(body.data[0]).not.toHaveProperty("embedding");
+    expect(body.data[0]).not.toHaveProperty("vectorScore");
   });
 });

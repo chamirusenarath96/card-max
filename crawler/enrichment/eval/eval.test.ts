@@ -8,6 +8,12 @@ import {
   cosineSimilarity,
   vectorRank,
   recallAtK,
+  reciprocalRankAtK,
+  checkBaseline,
+  toBaseline,
+  MAX_HYBRID_RECALL_DROP_POINTS,
+  type EvalBaseline,
+  type EvalReport,
   evaluate,
   formatReport,
   EMBEDDING_DESCRIPTION_CHARS,
@@ -20,10 +26,14 @@ import {
   loadQueries,
   loadCorpus,
   createGeminiEmbedFn,
+  loadBaseline,
+  corpusFromDbRows,
   EMBEDDING_DIMENSIONS,
   EMBEDDING_MODEL,
 } from "./runEval";
 import queryFile from "./semanticQueries.json";
+import baselineFile from "./baseline.json";
+import { EMBEDDING_PROFILE_ID } from "../../../src/lib/ai/embeddingProfile";
 
 const offer = (o: Partial<EvalOffer> & Pick<EvalOffer, "_id" | "merchant">): EvalOffer => ({
   bank: "hnb",
@@ -224,3 +234,134 @@ describe("runEval CLI helpers", () => {
     await expect(empty(["a"], "query")).rejects.toThrow(/mismatch/);
   });
 });
+
+// ── Stage 4 / AC18 — MRR@10, precomputed vectors, min score, baseline gate ──
+
+describe("MRR@10 (AC18)", () => {
+  const byId = new Map(CORPUS.map((o) => [o._id, o]));
+  const expected = [{ merchant: "Ministry of Crab", bank: "commercial_bank" }];
+
+  it("is 1/rank of the first matching offer within k, 0 on a miss, null when nothing is present", () => {
+    expect(reciprocalRankAtK(["crab", "gym"], byId, expected, CORPUS)).toBe(1);
+    expect(reciprocalRankAtK(["gym", "keells", "crab"], byId, expected, CORPUS)).toBeCloseTo(1 / 3);
+    expect(reciprocalRankAtK(["gym", "crab"], byId, expected, CORPUS, 1)).toBe(0);
+    expect(reciprocalRankAtK(["crab"], byId, [{ merchant: "Gone", bank: "hnb" }], CORPUS)).toBeNull();
+  });
+
+  it("evaluate reports mean MRR@10 per strategy and formats it", async () => {
+    const report = await evaluate({ offers: CORPUS, queries: QUERIES, embed: fakeEmbed });
+    expect(report.mrrK).toBe(10);
+    expect(report.meanMrr.vector).toBe(1);
+    expect(report.meanMrr.hybrid).toBeGreaterThan(0);
+    expect(report.perQuery[0].rr.vector).toBe(1);
+    expect(formatReport(report)).toMatch(/vector\s+100\.0%\s+MRR@10 1\.000/);
+  });
+
+  it("reports NaN MRR for vector/hybrid when keyword-only", async () => {
+    const report = await evaluate({ offers: CORPUS, queries: QUERIES });
+    expect(Number.isNaN(report.meanMrr.vector)).toBe(true);
+    expect(Number.isNaN(report.meanMrr.keyword)).toBe(false);
+  });
+});
+
+describe("evaluate with stored vectors (--from-db)", () => {
+  it("embeds only the queries when offer vectors are precomputed", async () => {
+    const embed = vi.fn(fakeEmbed);
+    const offerVectors = new Map(Object.entries(CONCEPT));
+    const report = await evaluate({ offers: CORPUS, queries: QUERIES, embed, offerVectors });
+    expect(embed).toHaveBeenCalledTimes(1);
+    expect(embed.mock.calls[0][1]).toBe("query");
+    expect(report.meanRecall.vector).toBe(1);
+  });
+
+  it("drops vector hits below the Atlas-scale min score", async () => {
+    // Atlas score 1.01 ≙ cosine > 1 → nothing survives; 0.75 ≙ cosine 0.5 keeps the concept matches.
+    const offerVectors = new Map(Object.entries(CONCEPT));
+    const strict = await evaluate({ offers: CORPUS, queries: QUERIES, embed: fakeEmbed, offerVectors, minVectorScore: 1.01 });
+    expect(strict.meanRecall.vector).toBe(0);
+    const loose = await evaluate({ offers: CORPUS, queries: QUERIES, embed: fakeEmbed, offerVectors, minVectorScore: 0.75 });
+    expect(loose.meanRecall.vector).toBe(1);
+  });
+
+  it("vectorRank filters by a minimum cosine", () => {
+    const vectors = new Map(Object.entries(CONCEPT));
+    expect(vectorRank([1, 0, 0], vectors, undefined, 0.5)).toEqual(["crab", "seafood-word"]);
+  });
+
+  it("corpusFromDbRows keeps only current-profile vectors of valid offers", () => {
+    const vec = Array.from({ length: EMBEDDING_DIMENSIONS }, () => 0.1);
+    const base = { bank: "hnb", merchant: "M", title: "T", category: "dining" };
+    const { offers, vectors } = corpusFromDbRows([
+      { _id: { toString: () => "a" }, ...base, embedding: vec, embeddingModel: EMBEDDING_PROFILE_ID, embeddingDims: EMBEDDING_DIMENSIONS },
+      { _id: "b", ...base, embedding: vec, embeddingModel: "other/model", embeddingDims: EMBEDDING_DIMENSIONS },
+      { _id: "c", ...base, embedding: [0.1], embeddingModel: EMBEDDING_PROFILE_ID, embeddingDims: EMBEDDING_DIMENSIONS },
+      { _id: "d", ...base },
+      { _id: "bad" },
+    ]);
+    expect(offers.map((o) => o._id)).toEqual(["a", "b", "c", "d"]);
+    expect([...vectors.keys()]).toEqual(["a"]);
+  });
+});
+
+describe("baseline gate (AC18)", () => {
+  const report = (hybrid: number): EvalReport => ({
+    k: 5,
+    rrfK: 60,
+    evaluated: 29,
+    skipped: [],
+    meanRecall: { keyword: 0.3, vector: 0.4, hybrid },
+    mrrK: 10,
+    meanMrr: { keyword: 0.2, vector: 0.3, hybrid: 0.35 },
+    perQuery: [],
+  });
+  const baseline = (hybrid: number | null): EvalBaseline => ({
+    recordedAt: "2026-12-17",
+    source: "test",
+    queries: 29,
+    recallAt5: { keyword: 0.3, vector: 0.4, hybrid },
+    mrrAt10: { keyword: null, vector: null, hybrid: null },
+  });
+
+  it("passes at or within the allowed drop", () => {
+    expect(MAX_HYBRID_RECALL_DROP_POINTS).toBe(5);
+    expect(checkBaseline(report(0.5), baseline(0.5)).status).toBe("pass");
+    expect(checkBaseline(report(0.46), baseline(0.5)).status).toBe("pass");
+    expect(checkBaseline(report(0.6), baseline(0.5)).status).toBe("pass");
+  });
+
+  it("fails when hybrid recall@5 drops more than 5 points", () => {
+    const gate = checkBaseline(report(0.44), baseline(0.5));
+    expect(gate.status).toBe("fail");
+    expect(gate.message).toMatch(/dropped 6\.0 points/);
+  });
+
+  it("is skipped when no hybrid baseline exists or hybrid was not measured", () => {
+    expect(checkBaseline(report(0.1), baseline(null)).status).toBe("skipped");
+    expect(checkBaseline(report(Number.NaN), baseline(0.5)).status).toBe("skipped");
+  });
+
+  it("toBaseline rounds numbers and maps NaN to null", () => {
+    const r = report(0.51234);
+    r.meanRecall.vector = Number.NaN;
+    const b = toBaseline(r, "src", "2026-12-17");
+    expect(b.recallAt5).toEqual({ keyword: 0.3, vector: null, hybrid: 0.512 });
+    expect(b.mrrAt10.hybrid).toBe(0.35);
+    expect(b.queries).toBe(29);
+  });
+
+  it("the checked-in baseline.json is valid", () => {
+    const b = loadBaseline(baselineFile);
+    expect(b.recallAt5.keyword).toBeCloseTo(0.316);
+    expect(() => loadBaseline({ recordedAt: "x" })).toThrow();
+  });
+
+  it("parses --from-db, --baseline and --write-baseline", () => {
+    expect(parseArgs(["--from-db", "--baseline", "b.json", "--write-baseline", "o.json"])).toEqual({
+      fromDb: true,
+      baseline: "b.json",
+      writeBaseline: "o.json",
+    });
+    expect(parseArgs(["--baseline", "--from-db"])).toEqual({ fromDb: true });
+  });
+});
+

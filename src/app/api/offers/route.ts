@@ -13,16 +13,21 @@
  *   activeFrom     – ISO date; start of validity overlap window
  *   activeTo       – ISO date; end of validity overlap window
  *   includeExpired – "true" to include expired offers
- *   q              – full-text search (Atlas Search when available, $text fallback)
+ *   q              – search: hybrid keyword + vector (RRF, spec 087 Stage 4) when a
+ *                    query embedding is available, else Atlas Search keyword-only,
+ *                    else regex fallback
  *   sort           – "latest" (default, createdAt desc) | "expiringSoon" (validUntil asc, within 3 days)
  *   page / limit   – pagination (default 1 / 20)
  */
 import { NextRequest, NextResponse } from "next/server";
+import type { PipelineStage } from "mongoose";
 import { dbConnect } from "@/lib/db/connect";
 import { OfferModel } from "@/lib/models/offer.model";
 import { OfferQuerySchema } from "../../../../specs/data/offer.schema";
 import { buildActiveDateConditions } from "@/lib/offers/dateFilters";
 import { OFFER_PUBLIC_PROJECTION } from "@/lib/offers/projection";
+import { getQueryEmbedding } from "@/lib/search/queryEmbedding";
+import { runHybridSearch } from "@/lib/search/hybridSearch";
 
 export async function GET(request: NextRequest) {
   try {
@@ -172,51 +177,73 @@ export async function GET(request: NextRequest) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const searchSort = { score: { $meta: "searchScore" }, ...sortOrder } as any;
 
+      // Hybrid search (spec 087 Stage 4): fuse keyword + vector hits when the
+      // query can be embedded; any embedding/vector failure → keyword-only (AC7).
+      const queryVector = await getQueryEmbedding(term).catch(() => null);
+
       try {
-        const [searchRaw, countResult] = await Promise.all([
-          OfferModel.aggregate([
-            searchStage,
-            { $match: filter },
-            { $sort: searchSort },
-            { $skip: skip },
-            { $limit: limit },
-            { $project: { ...OFFER_PUBLIC_PROJECTION } },
-          ]),
-          OfferModel.aggregate([
-            searchStage,
-            { $match: filter },
-            { $count: "total" },
-          ]),
-        ]);
-        raw = searchRaw;
-        total = (countResult as Array<{ total?: number }>)[0]?.total ?? 0;
-
-        // Atlas Search can return 0 results when its index is stale (e.g. newly
-        // inserted documents not yet indexed). Cross-check with regex and use
-        // those results if they return more — this keeps search working even
-        // when the Atlas index lags behind the collection.
-        if (total === 0) {
-          console.warn(
-            "[api/offers] Atlas Search returned 0 results — cross-checking with regex fallback",
+        const hybrid = queryVector
+          ? await runHybridSearch({
+              searchStage: searchStage as PipelineStage,
+              filter,
+              searchSort,
+              queryVector,
+              skip,
+              limit,
+            })
+          : null;
+        if (hybrid) {
+          raw = hybrid.raw;
+          total = hybrid.total;
+          console.log(
+            `[api/offers] hybrid search: ${hybrid.vectorHits} vector hits, ${hybrid.fused} fused, total ${hybrid.total}`,
           );
-          const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-          const regex = new RegExp(escaped, "i");
-          const textClause = {
-            $or: [{ title: regex }, { merchant: regex }, { description: regex }],
-          };
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          const { $or: existingOr, ...baseFilter } = filter as any;
-          const fallbackFilter = existingOr
-            ? { ...baseFilter, $and: [{ $or: existingOr }, textClause] }
-            : { ...baseFilter, ...textClause };
-
-          const [fallbackRaw, fallbackTotal] = await Promise.all([
-            OfferModel.find(fallbackFilter).sort(sortOrder).skip(skip).limit(limit).select("-__v").lean(),
-            OfferModel.countDocuments(fallbackFilter),
+        } else {
+          const [searchRaw, countResult] = await Promise.all([
+            OfferModel.aggregate([
+              searchStage,
+              { $match: filter },
+              { $sort: searchSort },
+              { $skip: skip },
+              { $limit: limit },
+              { $project: { ...OFFER_PUBLIC_PROJECTION } },
+            ]),
+            OfferModel.aggregate([
+              searchStage,
+              { $match: filter },
+              { $count: "total" },
+            ]),
           ]);
-          if (fallbackTotal > 0) {
-            raw = fallbackRaw;
-            total = fallbackTotal;
+          raw = searchRaw;
+          total = (countResult as Array<{ total?: number }>)[0]?.total ?? 0;
+
+          // Atlas Search can return 0 results when its index is stale (e.g. newly
+          // inserted documents not yet indexed). Cross-check with regex and use
+          // those results if they return more — this keeps search working even
+          // when the Atlas index lags behind the collection.
+          if (total === 0) {
+            console.warn(
+              "[api/offers] Atlas Search returned 0 results — cross-checking with regex fallback",
+            );
+            const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            const regex = new RegExp(escaped, "i");
+            const textClause = {
+              $or: [{ title: regex }, { merchant: regex }, { description: regex }],
+            };
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const { $or: existingOr, ...baseFilter } = filter as any;
+            const fallbackFilter = existingOr
+              ? { ...baseFilter, $and: [{ $or: existingOr }, textClause] }
+              : { ...baseFilter, ...textClause };
+
+            const [fallbackRaw, fallbackTotal] = await Promise.all([
+              OfferModel.find(fallbackFilter).sort(sortOrder).skip(skip).limit(limit).select("-__v").lean(),
+              OfferModel.countDocuments(fallbackFilter),
+            ]);
+            if (fallbackTotal > 0) {
+              raw = fallbackRaw;
+              total = fallbackTotal;
+            }
           }
         }
       } catch (err) {
