@@ -108,6 +108,7 @@ function makeRequest(params: Record<string, string> = {}) {
 // ── Import route after mocks are registered ──────────────────────────────────
 
 import { GET } from "./route";
+import { BankSchema } from "../../../../specs/data/offer.schema";
 
 // ── Tests ────────────────────────────────────────────────────────────────────
 
@@ -166,6 +167,40 @@ describe("GET /api/offers", () => {
       expect.objectContaining({ bank: { $in: ["hnb", "sampath_bank"] } })
     );
   });
+
+  it("096 AC6 — ?bank=peoples_bank builds { bank: \"peoples_bank\" }", async () => {
+    const res = await GET(makeRequest({ bank: "peoples_bank" }));
+    expect(res.status).toBe(200);
+    expect(mockFind).toHaveBeenCalledWith(
+      expect.objectContaining({ bank: "peoples_bank" })
+    );
+  });
+
+  it("096 AC5/AC6 — ?bank=peoples_bank&bank=hnb builds a $in filter", async () => {
+    const url = new URL("http://localhost:3000/api/offers");
+    url.searchParams.append("bank", "peoples_bank");
+    url.searchParams.append("bank", "hnb");
+    await GET(new NextRequest(url));
+    expect(mockFind).toHaveBeenCalledWith(
+      expect.objectContaining({ bank: { $in: ["peoples_bank", "hnb"] } })
+    );
+  });
+
+  it("096 AC6 — accepts every valid bank enum value", async () => {
+    for (const bank of BankSchema.options) {
+      const res = await GET(makeRequest({ bank }));
+      expect(res.status).toBe(200);
+    }
+  });
+
+  it("096 edge case — a malformed bank value (apostrophe) returns 400", async () => {
+    const res = await GET(makeRequest({ bank: "peoples'bank" }));
+    expect(res.status).toBe(400);
+  });
+
+  // TODO: integration test needs real DB — mock-based approximation of
+  // "real DB returns only peoples_bank docs for the filter" (spec 096 AC2):
+  // the route passes the bank filter straight to OfferModel.find.
 
   // ── Filter: category ─────────────────────────────────────────────────────
 

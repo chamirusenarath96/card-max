@@ -178,6 +178,59 @@ describe("FilterDrawer", () => {
     expect(url).toContain("bank=sampath_bank");
   });
 
+  // ── Spec 096: People's Bank filter (#227) ─────────────────────────────────
+
+  it("096 AC1/AC4 — People's Bank chip toggles aria-pressed and Apply pushes bank=peoples_bank", async () => {
+    render(<FilterDrawer />);
+    fireEvent.click(screen.getByTestId("filter-drawer-trigger"));
+    const chip = await screen.findByTestId("bank-filter-peoples_bank");
+    expect(chip).toHaveTextContent("People's Bank");
+    expect(chip).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(chip);
+    expect(chip).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByTestId("apply-filters"));
+    const url = mockNavigate.mock.calls[0]![0] as string;
+    expect(new URLSearchParams(url.split("?")[1]).getAll("bank")).toEqual(["peoples_bank"]);
+  });
+
+  it("096 AC4 — reopening after applying People's Bank shows the chip pressed", async () => {
+    mockSearchParams.params = new URLSearchParams("bank=peoples_bank");
+    render(<FilterDrawer activeBanks={["peoples_bank"]} />);
+    fireEvent.click(screen.getByTestId("filter-drawer-trigger"));
+    expect(await screen.findByTestId("bank-filter-peoples_bank")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
+  it("096 AC3 — People's Bank applies the same way at a mobile viewport", async () => {
+    mockMatchMedia(false);
+    render(<FilterDrawer />);
+    fireEvent.click(screen.getByTestId("filter-drawer-trigger"));
+    fireEvent.click(await screen.findByTestId("filter-section-toggle-bank"));
+    fireEvent.click(await screen.findByTestId("bank-filter-peoples_bank"));
+    fireEvent.click(screen.getByTestId("apply-filters"));
+    expect(mockNavigate).toHaveBeenCalledWith(expect.stringContaining("bank=peoples_bank"));
+  });
+
+  it("096 AC7 — section content clips with overflow-clip so focusing a chip can't scroll it mid-click", async () => {
+    render(<FilterDrawer />);
+    fireEvent.click(screen.getByTestId("filter-drawer-trigger"));
+    const section = await screen.findByTestId("filter-section-bank");
+    expect(section).toHaveClass("overflow-clip");
+    expect(section).not.toHaveClass("overflow-hidden");
+  });
+
+  it("096 AC5 — selecting People's Bank + HNB pushes both bank params", async () => {
+    render(<FilterDrawer />);
+    fireEvent.click(screen.getByTestId("filter-drawer-trigger"));
+    fireEvent.click(await screen.findByTestId("bank-filter-peoples_bank"));
+    fireEvent.click(await screen.findByTestId("bank-filter-hnb"));
+    fireEvent.click(screen.getByTestId("apply-filters"));
+    const url = mockNavigate.mock.calls[0]![0] as string;
+    expect(new URLSearchParams(url.split("?")[1]).getAll("bank")).toEqual(["peoples_bank", "hnb"]);
+  });
+
   it("AC2 — clicking a selected bank chip again deselects it", async () => {
     render(<FilterDrawer />);
     fireEvent.click(screen.getByTestId("filter-drawer-trigger"));

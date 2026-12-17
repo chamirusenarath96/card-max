@@ -46,6 +46,14 @@ describe("OfferCard", () => {
     expect(screen.getByTestId("offer-type-badge")).toHaveTextContent("15% OFF");
   });
 
+  it("exposes the offer's bank as data-bank on every card size (spec 096)", () => {
+    for (const size of ["default", "compact", "expanded"] as const) {
+      const { unmount } = render(<OfferCard offer={BASE_OFFER} size={size} />);
+      expect(screen.getByTestId("offer-card")).toHaveAttribute("data-bank", BASE_OFFER.bank);
+      unmount();
+    }
+  });
+
   it("renders compact variant", () => {
     render(<OfferCard offer={BASE_OFFER} size="compact" />);
     expect(screen.getByTestId("offer-card")).toBeInTheDocument();

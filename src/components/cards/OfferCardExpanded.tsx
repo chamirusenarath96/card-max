@@ -42,6 +42,7 @@ export function OfferCardExpanded({ offer }: Props) {
       href={`/offers/${offer._id}`}
       className={cn("group relative block h-full", offer.isExpired && "opacity-50 grayscale")}
       data-testid="offer-card"
+      data-bank={offer.bank}
     >
       {/* Glowing border on hover */}
       <div
