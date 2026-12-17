@@ -32,6 +32,7 @@ import {
   type EmbedFn,
   type EvalBaseline,
   type EvalOffer,
+  type EvalReport,
   type EvalQuery,
 } from "./eval";
 import {
@@ -143,6 +144,25 @@ export function corpusFromDbRows(rows: readonly DbOfferRow[]): {
   return { offers, vectors };
 }
 
+/**
+ * Runs the eval; if embedding fails (e.g. the free-tier daily quota is spent
+ * by the embedding job), re-runs keyword-only so the gate is *skipped* rather
+ * than failed — an unavailable provider is not a recall regression.
+ */
+export async function evaluateWithFallback(
+  options: Parameters<typeof evaluate>[0]
+): Promise<{ report: EvalReport; embedError?: string }> {
+  if (!options.embed) return { report: await evaluate(options) };
+  try {
+    return { report: await evaluate(options) };
+  } catch (err) {
+    const embedError = (err as Error)?.message ?? String(err);
+    const { embed: _unused, ...keywordOnly } = options;
+    void _unused;
+    return { report: await evaluate(keywordOnly), embedError };
+  }
+}
+
 async function loadCorpusFromDb(): Promise<{ offers: EvalOffer[]; vectors: Map<string, number[]> }> {
   const uri = process.env.MONGODB_URI;
   if (!uri) throw new Error("--from-db needs MONGODB_URI");
@@ -242,13 +262,16 @@ async function main(): Promise<number> {
     source = `corpus file: ${offers.length} offers`;
   }
 
-  const report = await evaluate({
+  const { report, embedError } = await evaluateWithFallback({
     offers,
     queries,
     embed,
     offerVectors,
     minVectorScore: args.fromDb ? MIN_VECTOR_SCORE : undefined,
   });
+  if (embedError) {
+    console.warn(`Embedding failed — scored the keyword strategy only: ${embedError.slice(0, 300)}`);
+  }
   console.log(`${source}; ${queries.length} queries`);
   console.log(formatReport(report));
 

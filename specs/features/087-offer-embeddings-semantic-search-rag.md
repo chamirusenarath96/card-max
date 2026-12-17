@@ -477,7 +477,13 @@ per IP via the existing Upstash limiter (start at 5 req/min/IP) plus a 503
   `--baseline` exits 1 on a > 5-point hybrid recall@5 drop; `--write-baseline`
   writes a run in `baseline.json` format. `baseline.json` holds the Stage 0
   keyword number; vector/hybrid stay `null` until recorded, so the gate is
-  skipped until then.
+  skipped until then. If embedding the queries fails (e.g. the shared 1,000/day
+  free-tier embed quota was spent by `embed.yml`), the eval re-runs
+  keyword-only and the gate is skipped, not failed.
+- Quota note: query embeddings on the live site draw from the same daily
+  embed quota as `embed.yml` and the eval. The 7-day cache keeps repeat
+  queries free, and when the quota is spent search degrades to keyword-only
+  (AC7).
 
 ### Stage tracker
 | Stage | Status |

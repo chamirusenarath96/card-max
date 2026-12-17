@@ -28,6 +28,7 @@ import {
   createGeminiEmbedFn,
   loadBaseline,
   corpusFromDbRows,
+  evaluateWithFallback,
   EMBEDDING_DIMENSIONS,
   EMBEDDING_MODEL,
 } from "./runEval";
@@ -362,6 +363,37 @@ describe("baseline gate (AC18)", () => {
       writeBaseline: "o.json",
     });
     expect(parseArgs(["--baseline", "--from-db"])).toEqual({ fromDb: true });
+  });
+});
+
+describe("evaluateWithFallback", () => {
+  it("returns the full report when embedding works", async () => {
+    const { report, embedError } = await evaluateWithFallback({ offers: CORPUS, queries: QUERIES, embed: fakeEmbed });
+    expect(embedError).toBeUndefined();
+    expect(report.meanRecall.vector).toBe(1);
+  });
+
+  it("falls back to keyword-only (gate skipped) when embedding hits the quota", async () => {
+    const embed: EmbedFn = async () => {
+      throw new Error("429 RESOURCE_EXHAUSTED: Embed content requests per day limit exceeded");
+    };
+    const { report, embedError } = await evaluateWithFallback({ offers: CORPUS, queries: QUERIES, embed });
+    expect(embedError).toMatch(/RESOURCE_EXHAUSTED/);
+    expect(Number.isNaN(report.meanRecall.hybrid)).toBe(true);
+    expect(
+      checkBaseline(report, {
+        recordedAt: "x",
+        source: "x",
+        queries: 2,
+        recallAt5: { keyword: 0, vector: 1, hybrid: 1 },
+        mrrAt10: { keyword: null, vector: null, hybrid: null },
+      }).status
+    ).toBe("skipped");
+  });
+
+  it("runs keyword-only without an embedder", async () => {
+    const { report } = await evaluateWithFallback({ offers: CORPUS, queries: QUERIES });
+    expect(Number.isNaN(report.meanRecall.vector)).toBe(true);
   });
 });
 
