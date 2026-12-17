@@ -117,17 +117,27 @@ describe("getQueryEmbedding", () => {
     expect(embed).not.toHaveBeenCalled();
   });
 
-  describe("default embedder without GEMINI_API_KEY", () => {
-    const saved = process.env.GEMINI_API_KEY;
+  describe("default embedder without embedding credentials", () => {
+    const KEYS = ["GEMINI_API_KEY", "AI_GATEWAY_API_KEY", "VERCEL_OIDC_TOKEN"] as const;
+    const saved = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
     afterEach(() => {
-      if (saved === undefined) delete process.env.GEMINI_API_KEY;
-      else process.env.GEMINI_API_KEY = saved;
+      for (const k of KEYS) {
+        if (saved[k] === undefined) delete process.env[k];
+        else process.env[k] = saved[k];
+      }
     });
     it("skips straight to keyword-only", async () => {
-      delete process.env.GEMINI_API_KEY;
+      for (const k of KEYS) delete process.env[k];
       const cache = memoryCache();
       expect(await getQueryEmbedding("pizza", { cache })).toBeNull();
       expect(cache.get).not.toHaveBeenCalled();
+    });
+    it("does not skip when only gateway credentials are set (spec 100)", async () => {
+      for (const k of KEYS) delete process.env[k];
+      process.env.AI_GATEWAY_API_KEY = "vck_test";
+      const cache = memoryCache({ pizza: new Array<number>(768).fill(0.1) });
+      expect(await getQueryEmbedding("pizza", { cache })).toHaveLength(768);
+      expect(cache.get).toHaveBeenCalled();
     });
   });
 });

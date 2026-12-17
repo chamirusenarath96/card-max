@@ -1,5 +1,7 @@
 /**
- * Offer embedding job: paced to the Gemini free tier, embed first, upsert later.
+ * Offer embedding job: paced embedding calls first, DB upsert after.
+ * Calls go through Vercel AI Gateway when configured (spec 100 embeddings
+ * slice), otherwise the direct Gemini API paced to its free tier.
  * Specs: specs/features/101-offer-embedding-job.md (AC2–AC6)
  *        specs/features/087-offer-embeddings-semantic-search-rag.md (AC3, AC13, AC17)
  *
@@ -27,6 +29,7 @@ import {
   EMBEDDING_PROFILE_ID,
   EmbeddingError,
   embedDocuments,
+  selectEmbeddingTransportKind,
   type EmbeddingTransport,
 } from "../../src/lib/ai/embeddingProfile";
 import {
@@ -38,10 +41,18 @@ import {
   type EmbeddingMetadata,
 } from "../../src/lib/ai/embeddingInput";
 
-/** Gemini free tier allows 100 embed requests/min (each text counts); stay below it. */
+/** Direct Gemini free tier allows 100 embed requests/min (each text counts); stay below it. */
 export const DEFAULT_REQUESTS_PER_MINUTE = 80;
-/** Gemini free tier allows ~1,000 embed requests/day; leave headroom for query embeddings. */
+/** Direct Gemini free tier allows ~1,000 embed requests/day; leave headroom for query embeddings. */
 export const DEFAULT_MAX_PER_RUN = 900;
+/**
+ * AI Gateway (paid from credits, spec 100 embeddings slice): no free-tier
+ * window, so pace only lightly. The per-run cap bounds the worst-case spend
+ * (5,000 × ~300 tokens × $0.15/M ≈ $0.23 per run), and the team budget cap
+ * is the hard ceiling.
+ */
+export const GATEWAY_REQUESTS_PER_MINUTE = 1000;
+export const GATEWAY_MAX_PER_RUN = 5000;
 /** Per-minute 429s in a row on the same batch before we give up for this run. */
 export const MAX_CONSECUTIVE_QUOTA_RETRIES = 3;
 /** Wait used when a 429 does not say how long to wait. */
@@ -100,9 +111,9 @@ export interface RunEmbeddingOptions {
   clock?: () => number;
   /** Sleep used for pacing and 429 waits (tests inject a fake). */
   sleep?: (ms: number) => Promise<void>;
-  /** Max texts per rolling minute. Default: env EMBED_REQUESTS_PER_MINUTE or 80. */
+  /** Max texts per rolling minute. Default: env EMBED_REQUESTS_PER_MINUTE, else 1000 via gateway / 80 direct. */
   requestsPerMinute?: number;
-  /** Max texts per run. Default: env EMBED_MAX_PER_RUN or 900. */
+  /** Max texts per run. Default: env EMBED_MAX_PER_RUN, else 5000 via gateway / 900 direct. */
   maxPerRun?: number;
 }
 
@@ -273,9 +284,13 @@ export async function runEmbedding(options: RunEmbeddingOptions = {}): Promise<E
   const now = options.now ?? (() => new Date());
   const clock = options.clock ?? Date.now;
   const sleep = options.sleep ?? realSleep;
+  const viaGateway = selectEmbeddingTransportKind() === "gateway";
   const requestsPerMinute =
-    options.requestsPerMinute ?? positiveIntFromEnv("EMBED_REQUESTS_PER_MINUTE", DEFAULT_REQUESTS_PER_MINUTE);
-  const maxPerRun = options.maxPerRun ?? positiveIntFromEnv("EMBED_MAX_PER_RUN", DEFAULT_MAX_PER_RUN);
+    options.requestsPerMinute ??
+    positiveIntFromEnv("EMBED_REQUESTS_PER_MINUTE", viaGateway ? GATEWAY_REQUESTS_PER_MINUTE : DEFAULT_REQUESTS_PER_MINUTE);
+  const maxPerRun =
+    options.maxPerRun ??
+    positiveIntFromEnv("EMBED_MAX_PER_RUN", viaGateway ? GATEWAY_MAX_PER_RUN : DEFAULT_MAX_PER_RUN);
 
   const docs = (await OfferModel.find({ isExpired: { $ne: true } })
     .select(EMBEDDING_CANDIDATE_FIELDS)
@@ -296,7 +311,8 @@ export async function runEmbedding(options: RunEmbeddingOptions = {}): Promise<E
   console.log(
     `[embedding] ${stale.length} of ${docs.length} active offer(s) need (re-)embedding ` +
       `(${changed} changed first, ${stale.length - changed} never embedded); ` +
-      `this run: ${pending.length} (cap ${maxPerRun}, ${requestsPerMinute}/min)`
+      `this run: ${pending.length} (cap ${maxPerRun}, ${requestsPerMinute}/min, ` +
+      `${viaGateway ? "AI Gateway" : "direct Gemini"})`
   );
 
   const collected: EmbeddedOffer[] = [];

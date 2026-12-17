@@ -16,6 +16,7 @@ import {
   EMBEDDING_DIMS,
   EMBEDDING_PROFILE_ID,
   embedQuery,
+  selectEmbeddingTransportKind,
   type EmbeddingTransport,
 } from "../ai/embeddingProfile";
 
@@ -91,8 +92,9 @@ export async function getQueryEmbedding(
 ): Promise<number[] | null> {
   const key = normalizeQuery(query);
   if (!key) return null;
-  // No key configured (local dev, CI): skip the cache round-trip entirely.
-  if (embed === embedQuery && !process.env.GEMINI_API_KEY) return null;
+  // No embedding credentials (local dev, CI): skip the cache round-trip entirely.
+  // Gateway (AI_GATEWAY_API_KEY / VERCEL_OIDC_TOKEN) or GEMINI_API_KEY both count — spec 100.
+  if (embed === embedQuery && !selectEmbeddingTransportKind()) return null;
 
   try {
     const cached = await cache.get(key);

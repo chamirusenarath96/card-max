@@ -101,6 +101,16 @@ clears (087 Stage 3).
   before never-embedded offers (new offers and the backlog), keeping DB order
   within each group. Under the per-run cap, outdated vectors are therefore
   replaced before the backlog. The run log shows both counts
+- [x] AC10 (amended 2026-12-16, spec 100 embeddings slice): When
+  `AI_GATEWAY_API_KEY` (or `VERCEL_OIDC_TOKEN`) is set, embedding calls go
+  through Vercel AI Gateway and the defaults become 1000 texts/min and 5000
+  per run. Without gateway credentials they stay on direct Gemini at 80/min
+  and 900 per run. The `EMBED_*` env vars override either. `embed.yml` passes
+  `AI_GATEWAY_API_KEY` and keeps `GEMINI_API_KEY` only for the unset-gateway
+  case
+- [x] AC11: A gateway 402, or a 403 that mentions budget or credits (the
+  budget cap was reached), halts the run like a daily quota. A 401 halts like
+  a missing key. The entrypoint accepts either set of credentials
 
 ## Test Cases
 
@@ -119,6 +129,9 @@ clears (087 Stage 3).
 | provider error / wrong-dimension response skips the batch | unit | AC6 |
 | entrypoint: missing env → 1 without connecting; success → 0 and disconnect; embed throws → disconnect + rethrow | unit (`crawler/enrichment/embedRun.test.ts`) | AC7 |
 | changed offers ordered before never-embedded; older-version vector counts as changed; capped run spends its budget on changed first | unit (`crawler/enrichment/embedOffers.test.ts`) | AC9 |
+| gateway defaults (1000/min, 5000/run) apply when AI_GATEWAY_API_KEY is set | unit (`embedOffers.test.ts`) | AC10 |
+| gateway transport: pinned model, 768 dims, task type, no SDK retries; 402/403-budget → day quota, 401 → config | unit (`src/lib/ai/embeddingProfile.test.ts`) | AC10, AC11 |
+| entrypoint runs with only AI_GATEWAY_API_KEY | unit (`embedRun.test.ts`) | AC11 |
 | `EmbeddingError` parses `retryDelay`, "retry in Ns" and `PerDay` quota ids | unit (`src/lib/ai/embeddingProfile.test.ts`) | AC8 |
 
 ## Edge Cases

@@ -176,14 +176,20 @@ describe("embed.yml — dedicated, free-tier-paced embedding job (spec 101, AC1 
     expect(embed()).toMatch(/concurrency:\s*\n\s*group: offer-embeddings\s*\n\s*cancel-in-progress: false/);
   });
 
-  it("uses the pinned runner, the composite setup action and npm run embed with free-tier limits", () => {
+  it("uses the pinned runner, the composite setup action and npm run embed", () => {
     const wf = embed();
     expect(wf).toContain("runs-on: ubuntu-24.04");
     expect(wf).toContain("uses: ./.github/actions/setup");
     expect(wf).not.toContain("actions/setup-node@v4");
     expect(wf).toContain("run: npm run embed");
-    expect(wf).toContain('EMBED_REQUESTS_PER_MINUTE: "80"');
-    expect(wf).toContain('EMBED_MAX_PER_RUN: "900"');
+  });
+
+  it("passes the AI Gateway key (spec 100 embeddings slice) and keeps the Gemini key only as the unset-gateway path", () => {
+    const wf = embed();
+    expect(wf).toContain("AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}");
+    expect(wf).toContain("GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}");
+    // Limits come from the transport-aware defaults, not hard-coded free-tier values.
+    expect(wf).not.toMatch(/EMBED_REQUESTS_PER_MINUTE:\s*"/);
   });
 
   it("opens a bug + urgent + enrichment issue when the job fails", () => {

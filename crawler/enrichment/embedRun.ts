@@ -19,11 +19,12 @@ dotenv.config();
 
 import { connectDb, disconnectDb } from "../utils/db";
 import { runEmbedding } from "./embedOffers";
+import { selectEmbeddingTransportKind } from "../../src/lib/ai/embeddingProfile";
 
 export async function main(): Promise<number> {
   const mongoUri = process.env.MONGODB_URI;
-  if (!mongoUri || !process.env.GEMINI_API_KEY) {
-    console.error("[embedding] MONGODB_URI and GEMINI_API_KEY are required");
+  if (!mongoUri || !selectEmbeddingTransportKind()) {
+    console.error("[embedding] MONGODB_URI and AI_GATEWAY_API_KEY (or GEMINI_API_KEY) are required");
     return 1;
   }
 
