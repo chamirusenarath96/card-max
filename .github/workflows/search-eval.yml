@@ -1,0 +1,57 @@
+name: Search Eval Gate
+
+# Spec 087 AC18 — recall@5 / MRR@10 for keyword, vector and hybrid search on
+# the labelled query set. Fails a PR that touches search code when hybrid
+# recall@5 drops more than 5 points below crawler/enrichment/eval/baseline.json.
+#
+# Reads active offers and their *stored* vectors from MongoDB, so only the
+# ~30 queries are embedded (well inside the Gemini free tier). The gate is
+# skipped (job passes) while baseline.json has no hybrid number yet. To record
+# one: run this workflow manually and commit the `search-eval-result`
+# artifact as crawler/enrichment/eval/baseline.json.
+on:
+  pull_request:
+    branches: [master, main]
+    paths:
+      - "src/lib/search/**"
+      - "src/lib/ai/**"
+      - "crawler/enrichment/eval/**"
+      - ".github/workflows/search-eval.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  eval:
+    name: Search Eval (hybrid recall@5 gate)
+    runs-on: ubuntu-24.04  # pinned so every workflow shares one OS — spec 092
+    timeout-minutes: 15
+    environment: Production  # grants access to MONGODB_URI and GEMINI_API_KEY secrets
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup
+
+      - name: Run search eval against the baseline
+        env:
+          MONGODB_URI: ${{ secrets.MONGODB_URI }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ -z "$MONGODB_URI" ] || [ -z "$GEMINI_API_KEY" ]; then
+            echo "::notice::MONGODB_URI / GEMINI_API_KEY not available — search eval skipped"
+            exit 0
+          fi
+          npm run eval:search -- --from-db \
+            --baseline crawler/enrichment/eval/baseline.json \
+            --write-baseline search-eval-result.json
+
+      - name: Upload eval result (baseline format)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: search-eval-result
+          path: search-eval-result.json
+          retention-days: 30
+          if-no-files-found: ignore

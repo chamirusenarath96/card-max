@@ -9,6 +9,7 @@
 - [x] Stage 1 — embedding profile module, embeddings + version metadata in enrichment, backfill script
 - [x] Stage 2 — Atlas Vector Search index definition + migration, `$vectorSearch` helper
 - [x] Stage 3 — semantic `/api/offers/{id}/similar` with category fallback
+- [x] Stage 4 — hybrid `/api/offers?q=` (RRF), query-embedding cache, MRR@10 + eval CI gate
 - [ ] Tests written
 - [ ] Done
 
@@ -143,7 +144,7 @@ For a model or dimension change, see §3 "Re-embedding without downtime".
   expired offer, and returns category-based results when the source offer has
   no embedding or `$vectorSearch` throws
 - [ ] AC6: On the eval set, hybrid search recall@5 ≥ keyword-only recall@5
-- [ ] AC7: `/api/offers?q=` falls back to keyword-only when query embedding
+- [x] AC7: `/api/offers?q=` falls back to keyword-only when query embedding
   fails, with the same response shape and no 5xx
 - [ ] AC8: `POST /api/ask` returns citations whose `offerId`s are all a subset
   of the retrieved offers and all non-expired; any LLM-cited id not in the
@@ -158,35 +159,44 @@ For a model or dimension change, see §3 "Re-embedding without downtime".
   instructions inside it
 - [ ] AC12: The ask box renders answer, citations, and fallback states with
   the `data-testid`s above
-- [ ] AC13: Embedding profile is pinned. Every embedding call (offer and
+- [x] AC13: Embedding profile is pinned. Every embedding call (offer and
   query) goes through one module whose model and dimension are constants; it
   has no fallback to any other embedding model or dimension. On failure it
   throws a typed error and the caller degrades (skip offer / keyword-only
   search) (Stages 1, 4) _(Stage 1 done: `src/lib/ai/embeddingProfile.ts`;
-  the query side lands with Stage 4)_
+  Stage 4: `src/lib/search/queryEmbedding.ts` calls `embedQuery()` only, and
+  any error/timeout → keyword-only)_
 - [ ] AC14: No API response, server component prop, or client payload ever
   contains `embedding` — every `Offer` query used by `src/` projects it out
   (Stages 1–5)
   _(Stage 1 done: model `select: false` + `OFFER_PUBLIC_PROJECTION` in the
   `$search` pipeline; Stages 2–3: the `$vectorSearch` pipeline ends with
   `OFFER_PUBLIC_PROJECTION` and `/similar` strips `embedding`/`vectorScore`;
-  re-check in each later stage)_
-- [ ] AC15: Query embeddings are cached by `(normalised query, model, dims)`
+  re-check in each later stage; Stage 4: hybrid window docs come from `find()`
+  (`select: false`), the keyword remainder pipeline ends with
+  `OFFER_PUBLIC_PROJECTION`, vector ids are read with `$project: { _id: 1 }`)_
+- [x] AC15: Query embeddings are cached by `(normalised query, model, dims)`
   with a TTL (e.g. a MongoDB TTL collection via a Mongoose model); a repeated
   query within the TTL makes no embedding call (Stage 4)
-- [ ] AC16: `$vectorSearch` uses `numCandidates` ≥ 10 × `limit` and drops
+- [x] AC16: `$vectorSearch` uses `numCandidates` ≥ 10 × `limit` and drops
   results below a minimum similarity score (initial value chosen from the eval
   set and recorded in §4); a query with no result above it returns keyword
   results only (Stages 3–4)
   _(Stages 2–3 done: `numCandidates` = 10 × limit, `MIN_VECTOR_SCORE` = 0.75
   provisional — see §4; `/similar` tops up with category matches when too few
-  clear it. Keyword side lands with Stage 4)_
+  clear it. Stage 4: no vector hit above the min score → `runHybridSearch()`
+  returns `null` and `/api/offers?q=` serves keyword-only results. The value
+  itself is still provisional until the §6 vector/hybrid run)_
 - [x] AC17: Each stored vector carries `embeddingModel`, `embeddingDims`,
   `embeddingInputVersion`, `embeddingInputHash` and `embeddedAt`; a change to
   any of the first four marks the offer stale (Stage 1)
 - [ ] AC18: The eval script also reports MRR@10, and CI fails the Stage 4 PR
   (and later PRs touching `src/lib/search/`) if hybrid recall@5 drops more than
   5 points below the recorded baseline (Stages 4–5)
+  _(Stage 4: MRR@10 in the report; `checkBaseline()` + `search-eval.yml` on PRs
+  touching `src/lib/search/`, `src/lib/ai/` or the eval. **The gate is skipped
+  until `baseline.json` has a hybrid number**, recorded from a run with
+  `GEMINI_API_KEY` — see §6)_
 - [ ] AC19: Stage 5 LLM calls (`rag-answer`, `rerank`) go through the model
   router from #238; no direct provider SDK call in `src/app/api/ask/` (Stage 5)
 
@@ -440,6 +450,41 @@ per IP via the existing Upstash limiter (start at 5 req/min/IP) plus a 503
   than `limit` neighbours clear the min score, it tops up with category matches
   (excluding ids already returned). Response shape unchanged.
 
+### Stage 4 implementation notes
+- `src/lib/search/queryEmbedding.ts`: `normalizeQuery()` (NFKC, lower-case,
+  collapsed whitespace, ≤ 500 chars) → cache lookup in the `QueryEmbedding` TTL
+  collection (`src/lib/models/queryEmbedding.model.ts`, schema
+  `specs/data/queryEmbedding.schema.ts`; unique on query + model + dims,
+  7-day TTL on `createdAt`) → `embedQuery()` with a 1.5 s timeout → cache
+  write. Cache errors are logged and ignored; an embedding error/timeout
+  returns `null` (keyword-only). Without `GEMINI_API_KEY` it returns `null`
+  immediately.
+- `src/lib/search/hybridSearch.ts`: top 50 keyword ids (`$search` + the route's
+  `$match`, search-score sort) and top 50 vector ids (`$vectorSearch` with the
+  non-expired/current-profile pre-filter and min score, then the route's
+  `$match` as a post-filter for non-indexed fields like `offerType`) are fused
+  with `fuseRankedIds()` (k = 60). Pages are served from the fused list first,
+  then from the remaining keyword matches not in it (keyword order), so
+  `total` = fused + remaining keyword matches is exact and nothing repeats
+  across pages. With hybrid active the order is relevance; the `sort` param
+  still applies its filter (`expiringSoon` window) and the keyword tiebreak.
+- `/api/offers?q=`: hybrid when a query vector exists and there are vector
+  hits; otherwise the unchanged keyword path (including the zero-result regex
+  cross-check). A `$search` failure inside hybrid falls through to the regex
+  fallback as before. Response shape unchanged.
+- Eval: `reciprocalRankAtK()` / `meanMrr` (MRR@10); `--from-db` reads stored
+  vectors (only the queries are embedded) and applies `MIN_VECTOR_SCORE`;
+  `--baseline` exits 1 on a > 5-point hybrid recall@5 drop; `--write-baseline`
+  writes a run in `baseline.json` format. `baseline.json` holds the Stage 0
+  keyword number; vector/hybrid stay `null` until recorded, so the gate is
+  skipped until then. If embedding the queries fails (e.g. the shared 1,000/day
+  free-tier embed quota was spent by `embed.yml`), the eval re-runs
+  keyword-only and the gate is skipped, not failed.
+- Quota note: query embeddings on the live site draw from the same daily
+  embed quota as `embed.yml` and the eval. The 7-day cache keeps repeat
+  queries free, and when the quota is spent search degrades to keyword-only
+  (AC7).
+
 ### Stage tracker
 | Stage | Status |
 |---|---|
@@ -447,7 +492,7 @@ per IP via the existing Upstash limiter (start at 5 req/min/IP) plus a 503
 | 1 — embedding profile module, populate embeddings + version metadata, backfill | Done (#239); §6 vector/hybrid eval numbers still pending a run with `GEMINI_API_KEY` |
 | 2 — vector index + `$vectorSearch` helper (`numCandidates`, min score, embedding projection) | Done (min score provisional, see §4) |
 | 3 — semantic `/similar` | Done |
-| 4 — hybrid `?q=` (uses `src/lib/search/hybrid.ts`) + query-embedding cache + eval CI gate | Not started |
+| 4 — hybrid `?q=` (uses `src/lib/search/hybrid.ts`) + query-embedding cache + eval CI gate | Done; AC6 and the gate's hybrid baseline wait on the §6 run with `GEMINI_API_KEY` |
 | 5 — `POST /api/ask` + Ask box + rerank | Not started — **blocked on #238 (model router)** |
 
 ## Documentation Impact

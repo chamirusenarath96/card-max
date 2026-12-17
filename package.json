@@ -16,6 +16,7 @@
     "enrich": "tsx crawler/enrichment/run.ts",
     "migrate": "tsx scripts/run-migrations.ts",
     "embed": "tsx crawler/enrichment/embedRun.ts",
+    "eval:search": "tsx crawler/enrichment/eval/runEval.ts",
     "smoke:scrapers": "tsx scripts/smoke-test-scrapers.ts"
   },
   "dependencies": {
@@ -75,6 +76,9 @@
     },
     "vitest": {
       "vite": "^8.1.6"
+    },
+    "@vitejs/plugin-react": {
+      "vite": "^6.4.6"
     }
   },
   "devDependencies": {
