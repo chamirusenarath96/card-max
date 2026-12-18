@@ -147,7 +147,8 @@ describe("evaluate — recall@5 for three strategies on a fixture corpus (AC2)",
   it("reports keyword, vector and hybrid recall and skips queries with no present labels", async () => {
     const report = await evaluate({ offers: CORPUS, queries: QUERIES, embed: fakeEmbed });
     expect(report.k).toBe(5);
-    expect(report.rrfK).toBe(60);
+    // Defaults to the production fusion setting, so the eval scores what ships.
+    expect(report.rrfK).toBe(HYBRID_FUSION.rrfK);
     expect(report.evaluated).toBe(2);
     expect(report.skipped).toEqual(["gone"]);
     // keyword finds neither Ministry of Crab (no literal "seafood") nor Keells (no literal "food shopping")

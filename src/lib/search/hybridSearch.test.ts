@@ -98,13 +98,13 @@ describe("runHybridSearch", () => {
   });
 
   it("fuses keyword and vector ids with RRF and returns docs in fused order (AC6)", async () => {
-    // "b" is in both lists → ranks first; then keyword #1 "a", vector #2 "v" ...
+    // "b" is in both lists → ranks first; then vector #2 "v" (weight 2) before keyword #1 "a".
     setupAggregate({ keyword: ["a", "b"], vector: ["b", "v"] });
     mockLean.mockResolvedValue([{ _id: "v" }, { _id: "a" }, { _id: "b" }]); // storage order
 
     const result = await runHybridSearch({ ...base, skip: 0, limit: 20 });
     expect(result).not.toBeNull();
-    expect(result!.raw.map((d) => d._id)).toEqual(["b", "a", "v"]);
+    expect(result!.raw.map((d) => d._id)).toEqual(["b", "v", "a"]);
     expect(result!.total).toBe(3);
     expect(result!.fused).toBe(3);
     expect(result!.vectorHits).toBe(2);

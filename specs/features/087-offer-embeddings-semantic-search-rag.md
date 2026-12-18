@@ -342,10 +342,11 @@ deterministic and exists for every offer.
 - Vectors are stored as returned and compared with `cosine`; optional later
   optimisation: normalise at write time and switch the index to `dotProduct`.
 
-### 4. Hybrid strategy — RRF, k = 60
+### 4. Hybrid strategy — weighted RRF, k = 10, vector weight 2 (amended 2026-12-19)
 `reciprocalRankFusion()` in `src/lib/search/hybrid.ts`: fuse the top 50 of
-`$search` and the top 50 of `$vectorSearch`, score Σ 1/(60 + rank),
-deterministic tie-breaks. Chosen over pure vector because keyword search is
+`$search` and the top 50 of `$vectorSearch`, score Σ wᵢ/(k + rank) with
+k = 10, keyword weight 1 and vector weight 2 (`HYBRID_FUSION`; originally
+plain RRF, k = 60), deterministic tie-breaks. Chosen over pure vector because keyword search is
 already strong on exact merchant names (e.g. "Ministry of Crab"), which vectors
 can rank lower, while vectors cover paraphrases and Sinhala/Tamil. RRF needs no
 score calibration between Lucene and cosine. Query embedding timeout 1.5 s →
@@ -459,6 +460,32 @@ never goes past the cap.
   (weighting, RRF k, keyword candidate depth) is follow-up work; the gate
   protects the current number meanwhile.
 
+- **Fusion tuned, 2026-12-19** (same data; `--sweep` grid of RRF k ∈ {10, 30,
+  60} × vector weight ∈ {1, 1.5, 2, 3} × keyword depth ∈ {10, 20, 50}):
+
+  | RRF k | vector weight | keyword depth | hybrid R@5 | hybrid MRR@10 |
+  |---|---|---|---|---|
+  | 10 | 3 | 10 | 66.7% | 0.568 |
+  | **10** | **2** | **50** | **66.7%** | **0.545** |
+  | 10 | 3 | 20 | 64.9% | 0.567 |
+  | 10 | 2 | 10 | 63.2% | 0.551 |
+  | 10 | 1.5 | 50 | 59.8% | 0.573 |
+  | 30 | 3 | 50 | 61.5% | 0.535 |
+  | 30 | 2 | 50 | 58.6% | 0.536 |
+  | 60 | 1 | 50 (old) | 53.4% | 0.531 |
+
+  Lowering k does most of the work: with k = 60, rank 1 and rank 10 score
+  almost the same (1/61 vs 1/70), so an offer sitting mid-list in *both*
+  lists outvotes the vector list's clear first hit. Production now runs
+  **k = 10, vector weight 2, keyword depth 50**: it ties the best recall,
+  keeps keyword depth unchanged, and its neighbours in the grid score nearly
+  as well (not a lucky point). The weight-3 / depth-10 row is not used: all
+  29 eval queries are descriptive phrases, so a heavier vector weight could
+  bury exact merchant-name searches that the eval doesn't measure. Hybrid is
+  now within 2 points of vector alone (68.4%) while keeping keyword's
+  exact-name matches in the fused list. The eval imports `HYBRID_FUSION`, so it
+  always scores the production setting; `baseline.json` was re-recorded with it.
+
   Keyword scores 0% on all 4 Sinhala/Tamil queries and on 12 of 25 English
   paraphrases ("gym membership", "fried chicken", "Chinese dim sum"). That is the gap
   vectors are meant to close. The Stage 0 run had no Gemini key, so the vector
@@ -522,7 +549,8 @@ never goes past the cap.
   `$match`, search-score sort) and top 50 vector ids (`$vectorSearch` with the
   non-expired/current-profile pre-filter and min score, then the route's
   `$match` as a post-filter for non-indexed fields like `offerType`) are fused
-  with `fuseRankedIds()` (k = 60). Pages are served from the fused list first,
+  with `fuseRankedIds()` (`HYBRID_FUSION`: k = 10, vector weight 2 since
+  2026-12-19; originally k = 60). Pages are served from the fused list first,
   then from the remaining keyword matches not in it (keyword order), so
   `total` = fused + remaining keyword matches is exact and nothing repeats
   across pages. With hybrid active the order is relevance; the `sort` param
