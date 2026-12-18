@@ -289,4 +289,8 @@ No e2e tests: there are no UI or route changes.
 - `pLimit` in `crawler/utils/http.ts` already exists and is used by ComBank. Reuse it rather than adding a dependency.
 - BoC / Amex findings (fill in during implementation, per AC13):
   - BoC per-offer page: _TBD from captured fixture_
-  - Amex `detailUrl` page: _TBD from captured fixture_
+  - Amex `detailUrl` page (2026-12-19, spec 102): **yes, much richer**. It names the real merchant
+    and carries tiered discounts, valid days, blackout dates, caps, reservation numbers and special
+    T&Cs, where the listing card shows only "…". Detail fetching is implemented in
+    `crawler/scrapers/amex.ts` with concurrency 3 and 800 ms. Fixture:
+    `crawler/scrapers/__fixtures__/amex/detail-companion-dines.html`.
