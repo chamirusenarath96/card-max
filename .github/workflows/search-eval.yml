@@ -45,7 +45,8 @@ jobs:
           fi
           npm run eval:search -- --from-db \
             --baseline crawler/enrichment/eval/baseline.json \
-            --write-baseline search-eval-result.json
+            --write-baseline search-eval-result.json \
+            --sweep
 
       - name: Upload eval result (baseline format)
         if: always()

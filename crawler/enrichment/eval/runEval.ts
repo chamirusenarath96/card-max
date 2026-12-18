@@ -12,6 +12,8 @@
  * dropped, as in production. `--baseline` exits 1 when hybrid recall@5 drops
  * more than 5 points below the recorded baseline (`search-eval.yml`);
  * `--write-baseline` saves this run's numbers in the baseline format.
+ * `--sweep` also prints hybrid recall / MRR and the number of surviving vector
+ * hits for a range of `MIN_VECTOR_SCORE` cut-offs (used to tune it).
  *
  * `--corpus` is a JSON file holding either an offer array or a
  * `GET /api/offers` response page (`{ data: [...] }`), or several pages
@@ -28,6 +30,8 @@ import {
   checkBaseline,
   evaluate,
   formatReport,
+  formatSweep,
+  sweepCutoffs,
   toBaseline,
   type EmbedFn,
   type EvalBaseline,
@@ -74,6 +78,7 @@ export interface EvalArgs {
   fromDb?: boolean;
   baseline?: string;
   writeBaseline?: string;
+  sweep?: boolean;
 }
 
 export function parseArgs(argv: readonly string[]): EvalArgs {
@@ -89,6 +94,7 @@ export function parseArgs(argv: readonly string[]): EvalArgs {
   if (argv.includes("--from-db")) args.fromDb = true;
   if (baseline) args.baseline = baseline;
   if (writeBaseline) args.writeBaseline = writeBaseline;
+  if (argv.includes("--sweep")) args.sweep = true;
   return args;
 }
 
@@ -239,7 +245,7 @@ async function main(): Promise<number> {
   const args = parseArgs(process.argv.slice(2));
   if (!args.corpus && !args.fromDb) {
     console.error(
-      "Usage: tsx crawler/enrichment/eval/runEval.ts (--corpus <offers.json> | --from-db) [--baseline <file>] [--write-baseline <file>]"
+      "Usage: tsx crawler/enrichment/eval/runEval.ts (--corpus <offers.json> | --from-db) [--baseline <file>] [--write-baseline <file>] [--sweep]"
     );
     return 1;
   }
@@ -274,6 +280,12 @@ async function main(): Promise<number> {
   }
   console.log(`${source}; ${queries.length} queries`);
   console.log(formatReport(report));
+
+  if (args.sweep && embed && !embedError) {
+    const sweep = await sweepCutoffs({ offers, queries, embed, offerVectors });
+    console.log("\nvector score cut-off sweep:");
+    console.log(formatSweep(sweep));
+  }
 
   if (args.writeBaseline) {
     const record = toBaseline(report, source, new Date().toISOString().slice(0, 10));

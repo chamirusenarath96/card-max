@@ -20,6 +20,10 @@ import {
   type EvalOffer,
   type EvalQuery,
   type EmbedFn,
+  sweepCutoffs,
+  memoizeEmbed,
+  formatSweep,
+  DEFAULT_SWEEP_CUTOFFS,
 } from "./eval";
 import {
   parseArgs,
@@ -397,3 +401,63 @@ describe("evaluateWithFallback", () => {
   });
 });
 
+
+describe("vector score cut-off sweep", () => {
+  it("embeds the queries once and reports kept / relevant hits per cut-off", async () => {
+    const embed = vi.fn(fakeEmbed);
+    const offerVectors = new Map(Object.entries(CONCEPT));
+    const results = await sweepCutoffs({
+      offers: CORPUS,
+      queries: QUERIES,
+      embed,
+      offerVectors,
+      cutoffs: [0.5, 0.75, 1.01],
+    });
+    expect(embed).toHaveBeenCalledTimes(1);
+    expect(results.map((r) => r.minScore)).toEqual([0.5, 0.75, 1.01]);
+    // 0.5 ≙ cosine 0: every offer with a non-negative cosine survives (4 per query).
+    expect(results[0].meanKept).toBe(4);
+    // Relevant = Ministry of Crab for "seafood", Keells for "grocery" → 2 in total.
+    expect(results.every((r) => r.relevantTotal === 2)).toBe(true);
+    expect(results[1].relevantKept).toBe(2);
+    expect(results[1].hybridRecall).toBe(1);
+    expect(results[2].meanKept).toBe(0);
+    expect(results[2].relevantKept).toBe(0);
+    expect(results[2].vectorRecall).toBe(0);
+    // Fewer hits survive as the cut-off rises.
+    expect(results[0].meanKept).toBeGreaterThan(results[1].meanKept);
+  });
+
+  it("embeds documents when no stored vectors are given, defaulting the cut-offs", async () => {
+    const embed = vi.fn(fakeEmbed);
+    const results = await sweepCutoffs({ offers: CORPUS, queries: QUERIES, embed });
+    expect(results).toHaveLength(DEFAULT_SWEEP_CUTOFFS.length);
+    expect(embed.mock.calls.map((c) => c[1])).toEqual(["document", "query"]);
+  });
+
+  it("memoizeEmbed caches by kind and texts", async () => {
+    const embed = vi.fn(fakeEmbed);
+    const cached = memoizeEmbed(embed);
+    await cached(["seafood"], "query");
+    await cached(["seafood"], "query");
+    await cached(["seafood"], "document");
+    expect(embed).toHaveBeenCalledTimes(2);
+  });
+
+  it("formatSweep prints one row per cut-off with cosine and relevant counts", () => {
+    const text = formatSweep([
+      { minScore: 0.8, hybridRecall: 0.5, hybridMrr: 0.25, vectorRecall: Number.NaN, meanKept: 12.5, relevantTotal: 10, relevantKept: 9 },
+    ]);
+    expect(text).toContain("0.80");
+    expect(text).toContain("0.60");
+    expect(text).toContain("50.0%");
+    expect(text).toContain("0.250");
+    expect(text).toContain("n/a");
+    expect(text).toContain("12.5");
+    expect(text).toContain("9/10");
+  });
+
+  it("parseArgs reads --sweep", () => {
+    expect(parseArgs(["--from-db", "--sweep"])).toEqual({ fromDb: true, sweep: true });
+  });
+});
