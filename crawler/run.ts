@@ -19,6 +19,7 @@ import * as ntb from "./scrapers/ntb";
 import * as amex from "./scrapers/amex";
 import * as peoples_bank from "./scrapers/peoples_bank";
 import * as boc from "./scrapers/boc";
+import * as dfcc from "./scrapers/dfcc";
 import { normalizeOfferDates } from "./utils/normalizeOfferDates";
 import { enrichMerchantImages, createMerchantImageMemo } from "./utils/enrichMerchantImages";
 import type { ScrapedOffer, Bank } from "../specs/data/offer.schema";
@@ -40,6 +41,7 @@ const SCRAPERS: ScraperConfig[] = [
   { name: "amex_ntb", module: amex },
   { name: "peoples_bank", module: peoples_bank },
   { name: "bank_of_ceylon", module: boc },
+  { name: "dfcc_bank", module: dfcc },
 ];
 
 async function main(): Promise<void> {

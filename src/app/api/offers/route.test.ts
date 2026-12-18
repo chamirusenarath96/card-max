@@ -186,6 +186,14 @@ describe("GET /api/offers", () => {
     );
   });
 
+  it("091 AC11 — ?bank=dfcc_bank is accepted (200) and filters to DFCC offers", async () => {
+    const res = await GET(makeRequest({ bank: "dfcc_bank" }));
+    expect(res.status).toBe(200);
+    expect(mockFind).toHaveBeenCalledWith(
+      expect.objectContaining({ bank: "dfcc_bank" })
+    );
+  });
+
   it("096 AC6 — accepts every valid bank enum value", async () => {
     for (const bank of BankSchema.options) {
       const res = await GET(makeRequest({ bank }));

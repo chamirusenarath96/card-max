@@ -1,6 +1,6 @@
 # card-max
 
-> Sri Lankan credit card offers aggregator — scrapes all current deals from Commercial Bank, Sampath Bank, HNB, Nations Trust Bank, American Express (NTB), People's Bank, and Bank of Ceylon into one searchable, filterable feed.
+> Sri Lankan credit card offers aggregator — scrapes all current deals from Commercial Bank, Sampath Bank, HNB, Nations Trust Bank, American Express (NTB), People's Bank, Bank of Ceylon, and DFCC Bank into one searchable, filterable feed.
 
 **Live:** https://www.card-max.com &nbsp;|&nbsp; **Stack:** Next.js 16 · MongoDB Atlas · GitHub Actions · Vercel
 
@@ -92,7 +92,7 @@ graph TD
 
     BROWSER(["Browser"])
 
-    CRON -->|"scrapes 7 banks"| BANKS
+    CRON -->|"scrapes 8 banks"| BANKS
     BANKS -->|"direct fetch"| BANKSITES
     BANKS -->|"403 / block page / empty"| PROXY -->|"POST api.brightdata.com/request"| BD --> BANKSITES
     BANKS --> PARSE --> DBU -->|"upsert"| DB
@@ -153,6 +153,7 @@ flowchart LR
 | American Express (NTB) | HTML category pages | — | Direct works; no per-offer images (generic stock photos) |
 | People's Bank | HTML pages | — | Direct works but slow (~15 min, site rate limits) |
 | Bank of Ceylon | HTML category pages | ✅ | Direct requests get `403`; every category page goes through Bright Data |
+| DFCC Bank | Next.js category pages (`card_offers_item` CMS blocks in the RSC payload) | ✅ (listings only) | 20 category pages under `dfcc.lk/credit-card-offers`, de-duplicated by detail URL; detail pages (full terms + CMS dates) fetched direct only, 4 at a time (spec 091) |
 
 ---
 
@@ -1121,7 +1122,7 @@ flowchart TD
         direction LR
         UA["API routes\nroute.test.ts\nZod validation · filters · pagination"]
         UB["React components\n*.test.tsx colocated\nrender · interact · assert"]
-        UC["Crawler scrapers\n7 banks · fixture HTML/JSON\nno network · no DB"]
+        UC["Crawler scrapers\n8 banks · fixture HTML/JSON\nno network · no DB"]
         UD["Hooks & utilities\nuseFilterPresets · parseDiscount\nloadTime · db upsert"]
         UE["Loading UX components\nNavigationProgressContext\nNavigationProgressBar · LoadTimeBadge"]
     end
@@ -1165,7 +1166,7 @@ All workflows live in `.github/workflows/`. This table is the authoritative list
 | Workflow file | Name | Trigger | Purpose | Uses composite action |
 |---|---|---|---|---|
 | `ci.yml` | CI / Deploy | push/PR to master/main | 5 jobs: security audit, lint/type-check/test/build, E2E, DB migrations, Vercel deploy + cache bust | ✅ all 5 jobs |
-| `crawler.yml` | Daily Crawler | daily 20:30 UTC (2:00 AM Colombo) + manual | Scrapes all 7 banks, upserts offers, marks new/changed offers `enrichmentStatus: "pending"`, busts ISR cache | ✅ |
+| `crawler.yml` | Daily Crawler | daily 20:30 UTC (2:00 AM Colombo) + manual | Scrapes all 8 banks, upserts offers, marks new/changed offers `enrichmentStatus: "pending"`, busts ISR cache | ✅ |
 | `enrich.yml` | Offer Enrichment | `workflow_run` after Daily Crawler completes + manual | AI-enriches `pending`/`failed` offers via Gemini (`npm run enrich`) — semantic summary + resolved applicable dates; never sweeps the full collection (spec 044) | ✅ |
 | `search-eval.yml` | Search Eval Gate | PRs touching `src/lib/search/`, `src/lib/ai/` or `crawler/enrichment/eval/` + manual | Spec 087 AC18: recall@5 / MRR@10 for keyword, vector and hybrid search from offers' stored vectors (only the ~30 eval queries are embedded). Fails when hybrid recall@5 drops > 5 points below `crawler/enrichment/eval/baseline.json`; skipped while no hybrid baseline is recorded. The run's numbers are uploaded as the `search-eval-result` artifact (baseline format) | ✅ |
 | `embed.yml` | Offer Embeddings | `workflow_run` after Offer Enrichment completes + daily 08:30 UTC + manual | Embeds active offers whose vector is missing or stale with `gemini-embedding-001` (`npm run embed`, spec 101), changed offers first. Calls go through Vercel AI Gateway on credits (`AI_GATEWAY_API_KEY`, capped by the team budget; ≤ 1000 texts/min, ≤ 5000 per run). Without that key it falls back to the direct Gemini free tier (≤ 80/min, ≤ 900 per run). Waits out 429s, stops on the daily quota or budget cap, then upserts all vectors at the end. The same job is the backfill; quota trouble never fails it | ✅ |
@@ -1606,6 +1607,7 @@ sequenceDiagram
 - [x] **Better merchant image resolution** — Clearbit Logo API as primary fallback with 40+ curated Sri Lankan merchant domains in `crawler/utils/logo.ts`; Brandfetch API as secondary fallback; scraped OG/twitter images from NTB campaign pages; CSS `background-image` extraction from AmEx cards; `unoptimized` flag on all external images to bypass Vercel CDN IP blocking by bank firewalls
 - [x] **AmEx offers** from Nations Trust Bank — `americanexpress.lk` scraper added; 271 offers verified across 11 categories (dining, wellness, supermarket, lodging, homecare, clothing, online, travel, healthcare, installments, special)
 - [x] **People's Bank** and **Bank of Ceylon** (state-owned, large customer base) — HTML scrapers added; both banks available as filter options in the frontend
+- [x] **DFCC Bank (spec 091)** — `crawler/scrapers/dfcc.ts` reads the CMS offer blocks from DFCC's Next.js category pages (~446 credit card offers across 20 categories) and enriches each from its detail page (full terms, Sri Lanka-local start/end dates); available in the bank filter and admin dashboard
 - [x] **Atlas warmup cron** — keep the MongoDB Atlas connection warm to eliminate cold-start latency
 - [x] **Atlas Search migration** — Lucene-based full-text search for better relevance and faceting
 - [x] **HNB scraper reliability (spec 038)** — retry-with-backoff (3 attempts, 2 s delay) when `venus.hnb.lk` returns `200 OK` with empty `data`; prominent `[hnb] WARNING` log after all retries exhausted; `expireStaleOffers` skipped on zero-offer runs to prevent silent data loss; per-offer `sourceUrl` constructed from promotion `id` (`/personal/cards/credit-cards/promotions/{id}`)

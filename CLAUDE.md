@@ -69,6 +69,8 @@ Next.js 16 (App Router) on Vercel
 Crawler (GitHub Actions daily cron)
   └── /crawler/scrapers/    → one scraper file per bank
   └── /crawler/utils/       → shared helpers (http, parse, db)
+  └── /crawler/utils/nextFlight.ts      → decode Next.js RSC flight payloads
+                                          (`self.__next_f`) — DFCC, spec 091
   └── /crawler/utils/htmlText.ts        → structure-preserving HTML-to-text for
                                           offer descriptions — spec 090
   └── /crawler/utils/truncate.ts        → shared `truncateDescription()` (≤ 2000,
@@ -153,6 +155,7 @@ Copy `.env.example` to `.env.local` and fill in:
 | American Express (NTB) | americanexpress.lk | `crawler/scrapers/amex.ts` |
 | People's Bank | peoplesbank.lk | `crawler/scrapers/peoples_bank.ts` |
 | Bank of Ceylon | boc.lk | `crawler/scrapers/boc.ts` |
+| DFCC Bank | dfcc.lk | `crawler/scrapers/dfcc.ts` |
 
 ## Offer Type System
 Every offer is classified into one of 8 offer types stored in the `offerType` field.

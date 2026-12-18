@@ -10,7 +10,7 @@ const OfferSchema = new Schema<Offer>(
     bank: {
       type: String,
       required: true,
-      enum: ["commercial_bank", "sampath_bank", "hnb", "nations_trust_bank", "amex_ntb", "peoples_bank", "bank_of_ceylon"],
+      enum: ["commercial_bank", "sampath_bank", "hnb", "nations_trust_bank", "amex_ntb", "peoples_bank", "bank_of_ceylon", "dfcc_bank"],
       // No standalone index — covered by compound indexes below.
     },
     bankDisplayName: { type: String, required: true },

@@ -10,6 +10,7 @@ import {
   Legend,
   CartesianGrid,
 } from "recharts";
+import { BANK_CHART_COLORS, BANK_SHORT_LABELS } from "../bankLabels";
 
 export interface DailyPoint {
   date: string; // "Jun 07"
@@ -21,25 +22,9 @@ interface Props {
   banks: string[];
 }
 
-const BANK_COLORS: Record<string, string> = {
-  commercial_bank:    "#3b82f6",
-  sampath_bank:       "#10b981",
-  hnb:                "#f59e0b",
-  nations_trust_bank: "#8b5cf6",
-  amex_ntb:           "#ef4444",
-  peoples_bank:       "#ec4899",
-  bank_of_ceylon:     "#14b8a6",
-};
+const BANK_COLORS: Record<string, string> = BANK_CHART_COLORS;
 
-const BANK_SHORT: Record<string, string> = {
-  commercial_bank:    "ComBank",
-  sampath_bank:       "Sampath",
-  hnb:                "HNB",
-  nations_trust_bank: "NTB",
-  amex_ntb:           "Amex",
-  peoples_bank:       "People's",
-  bank_of_ceylon:     "BOC",
-};
+const BANK_SHORT: Record<string, string> = BANK_SHORT_LABELS;
 
 export function OffersTrendChart({ data, banks }: Props) {
   if (data.length === 0) {

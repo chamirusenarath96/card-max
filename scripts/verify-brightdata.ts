@@ -25,6 +25,7 @@ const SCRAPERS: Record<string, () => Promise<{ scrape: () => Promise<unknown[]> 
   amex_ntb: () => import("../crawler/scrapers/amex"),
   peoples_bank: () => import("../crawler/scrapers/peoples_bank"),
   bank_of_ceylon: () => import("../crawler/scrapers/boc"),
+  dfcc_bank: () => import("../crawler/scrapers/dfcc"),
 };
 
 async function checkGeoLock(): Promise<boolean> {

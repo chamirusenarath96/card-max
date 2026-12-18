@@ -5,7 +5,7 @@ on:
       bank:
         description: Bank to verify
         type: choice
-        options: [all, commercial_bank, sampath_bank, hnb, nations_trust_bank, amex_ntb, peoples_bank, bank_of_ceylon]
+        options: [all, commercial_bank, sampath_bank, hnb, nations_trust_bank, amex_ntb, peoples_bank, bank_of_ceylon, dfcc_bank]
         default: all
         required: true
 

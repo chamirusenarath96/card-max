@@ -72,6 +72,9 @@ describe("crawler run pipeline", () => {
     vi.doMock("./scrapers/boc", () => ({
       scrape: vi.fn().mockResolvedValue([]),
     }));
+    vi.doMock("./scrapers/dfcc", () => ({
+      scrape: vi.fn().mockResolvedValue([]),
+    }));
 
     // Dynamic import triggers main() which runs the pipeline
     await import("./run");
@@ -87,8 +90,8 @@ describe("crawler run pipeline", () => {
     // exit(1) because combank failed (hasError=true)
     expect(exitSpy).toHaveBeenCalledWith(1);
 
-    // sampath, hnb, ntb, amex, peoples_bank, boc each ran their upsert (6 calls)
-    expect(upsertMock).toHaveBeenCalledTimes(6);
+    // sampath, hnb, ntb, amex, peoples_bank, boc, dfcc each ran their upsert (7 calls)
+    expect(upsertMock).toHaveBeenCalledTimes(7);
 
     // Structured JSON summary was logged to stdout (AC8)
     const summaryCall = logSpy.mock.calls.find(
@@ -97,7 +100,7 @@ describe("crawler run pipeline", () => {
     expect(summaryCall).toBeDefined();
     const summary = JSON.parse(summaryCall![0] as string);
     expect(summary.errors).toBe(1);
-    expect(summary.summaries).toHaveLength(7);
+    expect(summary.summaries).toHaveLength(8);
 
     const combankEntry = summary.summaries.find(
       (s: { bank: string }) => s.bank === "commercial_bank"
@@ -107,6 +110,11 @@ describe("crawler run pipeline", () => {
     );
     expect(combankEntry.status).toBe("error");
     expect(sampathEntry.status).toBe("success");
+    // spec 091 AC9: the DFCC scraper runs and has its own summary row
+    const dfccEntry = summary.summaries.find(
+      (s: { bank: string }) => s.bank === "dfcc_bank"
+    );
+    expect(dfccEntry).toMatchObject({ bank: "dfcc_bank", status: "success" });
   });
 
   it("exits with 0 when all scrapers succeed (AC7)", async () => {
@@ -150,6 +158,9 @@ describe("crawler run pipeline", () => {
       scrape: vi.fn().mockResolvedValue([]),
     }));
     vi.doMock("./scrapers/boc", () => ({
+      scrape: vi.fn().mockResolvedValue([]),
+    }));
+    vi.doMock("./scrapers/dfcc", () => ({
       scrape: vi.fn().mockResolvedValue([]),
     }));
 
@@ -197,6 +208,7 @@ describe("crawler run pipeline", () => {
     vi.doMock("./scrapers/amex", () => ({ scrape: vi.fn().mockResolvedValue([{ bank: "amex_ntb" }]) }));
     vi.doMock("./scrapers/peoples_bank", () => ({ scrape: vi.fn().mockResolvedValue([{ bank: "peoples_bank" }]) }));
     vi.doMock("./scrapers/boc", () => ({ scrape: vi.fn().mockResolvedValue([{ bank: "bank_of_ceylon" }]) }));
+    vi.doMock("./scrapers/dfcc", () => ({ scrape: vi.fn().mockResolvedValue([{ bank: "dfcc_bank" }]) }));
 
     await import("./run");
 
@@ -226,7 +238,7 @@ describe("crawler run pipeline", () => {
       getActiveOfferCountsByBank: vi.fn().mockResolvedValue({}),
       saveCrawlerRun: saveMock,
     }));
-    for (const mod of ["combank", "sampath", "hnb", "ntb", "amex", "peoples_bank", "boc"]) {
+    for (const mod of ["combank", "sampath", "hnb", "ntb", "amex", "peoples_bank", "boc", "dfcc"]) {
       vi.doMock(`./scrapers/${mod}`, () => ({ scrape: vi.fn().mockResolvedValue([]) }));
     }
 
@@ -235,7 +247,7 @@ describe("crawler run pipeline", () => {
 
     expect(saveMock).toHaveBeenCalledTimes(1);
     const arg = saveMock.mock.calls[0]![0] as { summaries: unknown[]; startedAt: Date; finishedAt: Date };
-    expect(arg.summaries).toHaveLength(7);
+    expect(arg.summaries).toHaveLength(8);
     expect(arg.startedAt).toBeInstanceOf(Date);
     expect(arg.finishedAt.getTime()).toBeGreaterThanOrEqual(arg.startedAt.getTime());
     expect(order).toEqual(["save", "disconnect"]);
@@ -274,7 +286,7 @@ describe("crawler run pipeline", () => {
       { ...base, title: "Dated", validFrom: new Date("2026-10-01"), validUntil: new Date("2030-10-31") },
       { ...base, title: "Broken", sourceUrl: "not a url" }, // fails OfferInputSchema → skippedInvalid
     ];
-    for (const mod of ["combank", "sampath", "ntb", "amex", "peoples_bank", "boc"]) {
+    for (const mod of ["combank", "sampath", "ntb", "amex", "peoples_bank", "boc", "dfcc"]) {
       vi.doMock(`./scrapers/${mod}`, () => ({ scrape: vi.fn().mockResolvedValue([]) }));
     }
     vi.doMock("./scrapers/hnb", () => ({ scrape: vi.fn().mockResolvedValue(hnbOffers) }));
@@ -353,7 +365,7 @@ describe("crawler run pipeline", () => {
       offer("hnb", "Broken Cafe", "D"),
     ];
     const bocOffers = [offer("bank_of_ceylon", "Pizza Hut", "E")];
-    for (const mod of ["combank", "sampath", "ntb", "amex", "peoples_bank"]) {
+    for (const mod of ["combank", "sampath", "ntb", "amex", "peoples_bank", "dfcc"]) {
       vi.doMock(`./scrapers/${mod}`, () => ({ scrape: vi.fn().mockResolvedValue([]) }));
     }
     vi.doMock("./scrapers/hnb", () => ({ scrape: vi.fn().mockResolvedValue(hnbOffers) }));
