@@ -18,9 +18,14 @@ export const DEFAULT_RRF_K = 60;
  * so it always scores what production runs.
  */
 export const HYBRID_FUSION = {
-  rrfK: DEFAULT_RRF_K,
-  /** Weight of the vector list; the keyword list has weight 1. */
-  vectorWeight: 1,
+  /**
+   * A small k makes rank differences near the top count for more, so a
+   * vector hit ranked first is not outvoted by a weak keyword match that sits
+   * mid-list in both lists (k=60 → 10: hybrid recall@5 53.4% → ~60%).
+   */
+  rrfK: 10,
+  /** Weight of the vector list; the keyword list has weight 1 (→ 66.7% recall@5 with k=10). */
+  vectorWeight: 2,
   /** Keyword hits fed into fusion (the rest are paged after the fused window). */
   keywordCandidates: 50,
   /** Vector hits fed into fusion. */
