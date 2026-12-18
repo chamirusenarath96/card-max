@@ -3,7 +3,15 @@
  * Spec: specs/features/084-applicable-dates-strict-date-policy.md (AC9)
  */
 import { describe, it, expect } from "vitest";
-import { OfferSchema, OfferInputSchema, ScrapedOfferSchema, SortSchema, OfferQuerySchema } from "./offer.schema";
+import {
+  OfferSchema,
+  OfferInputSchema,
+  ScrapedOfferSchema,
+  SortSchema,
+  OfferQuerySchema,
+  BankSchema,
+  BANK_METADATA,
+} from "./offer.schema";
 
 const base = {
   bank: "hnb",
@@ -67,5 +75,26 @@ describe("sort schema (spec 097)", () => {
     expect(SortSchema.safeParse("invalidValue").success).toBe(false);
     expect(SortSchema.safeParse("discountAsc").success).toBe(false);
     expect(OfferQuerySchema.safeParse({ sort: "invalidValue" }).success).toBe(false);
+  });
+});
+
+describe("bank schema (spec 091)", () => {
+  it("AC2 — BankSchema accepts dfcc_bank and BANK_METADATA names it DFCC Bank", () => {
+    expect(BankSchema.safeParse("dfcc_bank").success).toBe(true);
+    expect(BANK_METADATA.dfcc_bank).toEqual({
+      displayName: "DFCC Bank",
+      color: "#E62222",
+      website: "https://www.dfcc.lk",
+    });
+  });
+
+  it("AC2 — OfferQuerySchema accepts bank=dfcc_bank", () => {
+    expect(OfferQuerySchema.parse({ bank: "dfcc_bank" }).bank).toEqual(["dfcc_bank"]);
+  });
+
+  it("every bank has metadata", () => {
+    for (const bank of BankSchema.options) {
+      expect(BANK_METADATA[bank].displayName.length).toBeGreaterThan(0);
+    }
   });
 });

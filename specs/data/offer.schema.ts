@@ -14,6 +14,7 @@ export const BankSchema = z.enum([
   "amex_ntb",
   "peoples_bank",
   "bank_of_ceylon",
+  "dfcc_bank",
 ]);
 
 /**
@@ -272,5 +273,11 @@ export const BANK_METADATA: Record<
     displayName: "Bank of Ceylon",
     color: "#006B3F",
     website: "https://www.boc.lk",
+  },
+  dfcc_bank: {
+    displayName: "DFCC Bank",
+    // `--dfcc-red` in dfcc.lk's own stylesheet (spec 091 Notes)
+    color: "#E62222",
+    website: "https://www.dfcc.lk",
   },
 };

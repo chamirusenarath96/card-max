@@ -59,6 +59,22 @@ describe("detectFailures", () => {
     });
   });
 
+  it("reports a zero-offer dfcc_bank run like any other bank (spec 091 AC9)", () => {
+    expect(EXPECTED_BANKS).toContain("dfcc_bank");
+    const summaries: RunSummary[] = [
+      ...baseSummaries.filter((s) => s.bank !== "dfcc_bank"),
+      { bank: "dfcc_bank", status: "success", scraped: 0 },
+    ];
+
+    const failures = detectFailures(summaries, { dfcc_bank: 446 });
+
+    expect(failures).toContainEqual({
+      bank: "dfcc_bank",
+      kind: "zero_offers",
+      detail: "returned 0 offers; had 446 active offer(s) before this run",
+    });
+  });
+
   it("returns a kind: zero_offers failure for nations_trust_bank when scraped 0 with a non-zero baseline (071 AC3)", () => {
     const summaries: RunSummary[] = [
       ...baseSummaries.filter((s) => s.bank !== "nations_trust_bank"),

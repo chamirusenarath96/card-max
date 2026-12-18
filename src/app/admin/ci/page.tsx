@@ -1,6 +1,7 @@
 import { CheckCircle, XCircle, Clock, FlaskConical } from "lucide-react";
 import { dbConnect } from "@/lib/db/connect";
 import { OfferModel } from "@/lib/models/offer.model";
+import { ADMIN_BANK_LABELS } from "../bankLabels";
 
 const REPO = "chamirusenarath96/card-max";
 const GH_HEADERS: HeadersInit = {
@@ -11,15 +12,7 @@ const GH_HEADERS: HeadersInit = {
     : {}),
 };
 
-const BANK_LABELS: Record<string, string> = {
-  commercial_bank:    "Commercial Bank",
-  sampath_bank:       "Sampath Bank",
-  hnb:                "HNB",
-  nations_trust_bank: "Nations Trust Bank",
-  amex_ntb:           "American Express",
-  peoples_bank:       "People's Bank",
-  bank_of_ceylon:     "Bank of Ceylon",
-};
+const BANK_LABELS: Record<string, string> = ADMIN_BANK_LABELS;
 
 interface CiRun {
   id: number;

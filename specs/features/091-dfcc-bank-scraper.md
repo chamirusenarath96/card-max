@@ -4,10 +4,10 @@
 
 ## Status
 - [x] Spec drafted
-- [ ] Spec reviewed
-- [ ] Implementation started
-- [ ] Tests written
-- [ ] Done
+- [x] Spec reviewed (issue #194 labelled `approved`)
+- [x] Implementation started
+- [x] Tests written
+- [ ] Done (AC10's live `brightdata-verify.yml -f bank=dfcc_bank` run is a manual owner step)
 
 ## Purpose
 Add **DFCC Bank** as card-max's 8th supported bank by scraping its credit card offers from
@@ -85,39 +85,39 @@ the implementer adds `dfcc_bank` there in the same PR.
 - The admin dashboard and crawler pages show DFCC in per-bank counts, charts and run summaries.
 
 ## Acceptance Criteria
-- [ ] AC1: The investigation findings (delivery mechanism, pagination, detail pages, blocking, date
+- [x] AC1: The investigation findings (delivery mechanism, pagination, detail pages, blocking, date
   format, brand colour source) are recorded in this spec's Notes, and real captured fixtures are
   committed before any parsing code is written.
-- [ ] AC2: `"dfcc_bank"` is in `BankSchema`, `BANK_METADATA` (display name "DFCC Bank" + brand
+- [x] AC2: `"dfcc_bank"` is in `BankSchema`, `BANK_METADATA` (display name "DFCC Bank" + brand
   colour) and the Mongoose `bank` enum; `npm run type-check` passes with every exhaustive bank map
   updated.
-- [ ] AC3: Given the captured listing fixture, `scrape()` returns one `OfferInput` per offer in the
+- [x] AC3: Given the captured listing fixture, `scrape()` returns one `OfferInput` per offer in the
   fixture, each passing `OfferInputSchema`, with `bank: "dfcc_bank"`, `bankDisplayName: "DFCC Bank"`,
   non-empty `title`, `parseDiscount()` fields, a valid `category`, and an absolute `sourceUrl`.
-- [ ] AC4: Offers whose source shows validity dates have `validFrom`/`validUntil` set to those dates;
+- [x] AC4: Offers whose source shows validity dates have `validFrom`/`validUntil` set to those dates;
   merchant images present in the source are absolute URLs on the offer.
-- [ ] AC5: A source description longer than 300 chars is kept (> 300, ≤ 2000, word-boundary cut with
+- [x] AC5: A source description longer than 300 chars is kept (> 300, ≤ 2000, word-boundary cut with
   `…` only when the source exceeds 2000).
-- [ ] AC6: Items missing a title (or otherwise failing `OfferInputSchema`) are skipped and logged;
+- [x] AC6: Items missing a title (or otherwise failing `OfferInputSchema`) are skipped and logged;
   the rest of the offers are still returned.
-- [ ] AC7: When the direct fetch throws or returns a block page, the scraper retries through the
+- [x] AC7: When the direct fetch throws or returns a block page, the scraper retries through the
   proxy providers from `orderedProvidersForBank("dfcc_bank")`; when all fail, `scrape()` rejects (or
   returns `[]`) the same way other scrapers do so `crawler/run.ts` records the bank as failed without
   aborting the other banks.
-- [ ] AC8: If DFCC has paginated listings or categories, every page/category is fetched and offers
+- [x] AC8: If DFCC has paginated listings or categories, every page/category is fetched and offers
   are de-duplicated by `sourceUrl` (or bank + merchant + title).
-- [ ] AC9: `crawler/run.ts` runs the DFCC scraper and the Daily Crawler summary includes a DFCC row;
+- [x] AC9: `crawler/run.ts` runs the DFCC scraper and the Daily Crawler summary includes a DFCC row;
   a zero-offer DFCC run is reported by `failureAlerts.ts` like other banks.
 - [ ] AC10: `scripts/verify-brightdata.ts` accepts `dfcc_bank` and `brightdata-verify.yml` offers it as
   a `bank` choice; a manual `-f bank=dfcc_bank` run returns a non-zero offer count consistent with the
   live page (recorded in the PR description — manual verification).
-- [ ] AC11: `GET /api/offers?bank=dfcc_bank` is accepted (200, not 400) and filters to DFCC offers.
-- [ ] AC12: The home page bank filter lists "DFCC Bank"; selecting it shows DFCC offers.
-- [ ] AC13: Admin pages (`/admin`, `/admin/crawler`, `/admin/ci`, `OffersTrendChart`) show the DFCC
+- [x] AC11: `GET /api/offers?bank=dfcc_bank` is accepted (200, not 400) and filters to DFCC offers.
+- [x] AC12: The home page bank filter lists "DFCC Bank"; selecting it shows DFCC offers.
+- [x] AC13: Admin pages (`/admin`, `/admin/crawler`, `/admin/ci`, `OffersTrendChart`) show the DFCC
   label and colour.
-- [ ] AC14: CLAUDE.md "Banks Supported" and README's per-bank table list DFCC with its URL and
+- [x] AC14: CLAUDE.md "Banks Supported" and README's per-bank table list DFCC with its URL and
   scraper file.
-- [ ] AC15: All local verification gates pass (`type-check`, `lint`, `test`, `build`); no unit test
+- [x] AC15: All local verification gates pass (`type-check`, `lint`, `test`, `build`); no unit test
   makes a real network request (`fetchHtml`/`fetchJson` and proxy registry mocked).
 
 ## Test Cases
@@ -164,9 +164,49 @@ the implementer adds `dfcc_bank` there in the same PR.
   (Bright Data providers), spec 080 (finding Sampath's real API), spec 083 (full descriptions /
   shared detail fetcher), spec 084 (applicable dates), spec 090 (structured descriptions).
 - Investigation findings (fill in during implementation, per AC1):
-  - Delivery mechanism: _TBD_
-  - Pagination / categories: _TBD_
-  - Detail pages: _TBD_
-  - Blocked from GitHub Actions directly: _TBD_
-  - Date format: _TBD_
-  - Brand colour + source: _TBD_
+  - Delivery mechanism (investigated 2026-12-18 from a local browser + curl): dfcc.lk is a
+    Next.js App Router site. Category pages are server-rendered; each offer card is built from a
+    CMS block `{"id":…,"blockable_id":…,"type":"card_offers_item","content":{…}}` in the RSC flight
+    payload (`self.__next_f.push([1,"…"])` chunks). `content` has `offer_name`/`shop_category`,
+    `category` ("Credit Card" on every block seen), `offercategory` ("Dining", "Visa Offers", …),
+    `cardType` (null / "Visa" / "Master"), `discount.en` ("20%", "Up to 50%"; absent for 0% EPP,
+    BOGO and voucher offers), `discription.en` (the card sentence), `short_description.en` (the
+    validity text), `linkpage.en` (detail slug) and `medias[].uuid` (image under
+    `https://properties.dfcc.lk/dfccweb/uploads/`). The rendered card's `<img alt>` is often a
+    file name ("Screenshot 6 10 2026 133019"), so the scraper reads the blocks, not the markup.
+    Decoding lives in `crawler/utils/nextFlight.ts`.
+  - Pagination / categories: no pagination. `https://www.dfcc.lk/credit-card-offers` links 20
+    category pages by relative slug (`supermarkets`, `dining-promotion-credit`, … `visa-offers`,
+    `mastercard-offers`, `pinnacle-credit`, `garusaru-offers`, `other-credit`). 489 cards, 446 unique
+    detail URLs on 2026-12-18. The card-network pages repeat offers from specific pages, so the
+    scraper fetches specific pages first and de-duplicates by detail URL. New tile slugs found on
+    the landing page are fetched between the specific and network pages.
+  - Title: 28 offers share an `offer_name` with a different offer (e.g. two "Burger King" offers),
+    and the DB upsert key is `{bank, title, merchant}`. So `title` is the card sentence with its
+    "Offer valid on DFCC …" tail removed ("25% Savings at Burger King"), and `merchant` is `offer_name`.
+  - Detail pages: `/cards/cards-promotions/<slug>`, again with a `promotion_item` block in the flight
+    payload: `content_details.en` (offer/period/location/max bill HTML), `conditions.en` (T&C
+    HTML) and ISO `event_start`/`event_end` (Sri Lanka midnight stored in UTC, e.g.
+    `2026-10-20T18:30:00Z` = 21 Oct). Long HTML is often moved into a flight text row and the field
+    holds a `"$25"` reference; text rows are `<id>:T<hex UTF-8 byte length>,<content>` with **no
+    terminator** (the next row follows straight after). About 5–9% of linked detail pages return
+    404 (some permanently, some intermittently), so detail fetches are retried once and a failure
+    keeps the listing-only offer (card sentence + "Offer Period: …").
+  - Blocked from GitHub Actions directly: unknown. Direct requests from a Sri Lankan residential
+    connection get 200 with no challenge. Listings use `fetchHtmlWithProxyFallback` (a 200 page with
+    no flight payload counts as blocked). Detail pages are direct-only, so they cost no proxy
+    requests, and a breaker stops them after 10 consecutive failures. AC10's manual
+    `brightdata-verify.yml -f bank=dfcc_bank` run will confirm the Actions behaviour.
+  - Date format: validity text such as "Valid till 31st December 2026", "Valid from 15th November
+    to 31st December 2026", "Every Saturday & Sunday from 14th November to 13th December 2026",
+    "16th, 17th and 23rd, 24th December 2026". It is parsed with `parseDateRange()`; a date the text
+    lacks is filled from the detail page's `event_start`/`event_end`, then the block's
+    `start_date`/`expire_date`. Weekday rules are left to spec 084's `normalizeOfferDates`. The
+    description includes the offer period, so those rules can be found there.
+  - Brand colour + source: `#E62222`, the `--dfcc-red` custom property in dfcc.lk's own stylesheet.
+  - Live check (local, 2026-12-18): `scrape()` returned 446 offers, 0 invalid, in ~2 min (detail
+    pages included); 406 had descriptions over 300 chars.
+  - Migration: none needed. The `bank` enum is enforced only by the Mongoose model; Atlas has no
+    `$jsonSchema` validator.
+  - Admin bank maps now live in `src/app/admin/bankLabels.ts`, typed `Record<Bank, …>`, so type-check
+    fails when a new bank is missing from them.

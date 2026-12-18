@@ -17,6 +17,10 @@ describe("offerListHeading (spec 096)", () => {
     }
   });
 
+  it("names DFCC Bank when it is the only selected bank (spec 091 AC12)", () => {
+    expect(offerListHeading({ banks: ["dfcc_bank"], hasActiveFilters: true })).toBe("DFCC Bank Offers");
+  });
+
   it("shows 'Filtered Offers' when more than one bank is selected", () => {
     expect(
       offerListHeading({ banks: ["peoples_bank", "hnb"], hasActiveFilters: true }),

@@ -46,7 +46,8 @@ paths:
       summary: List credit card offers
       description: |
         Returns a paginated, filterable list of active credit card offers scraped from
-        Commercial Bank, Sampath Bank, HNB, and Nations Trust Bank.
+        Commercial Bank, Sampath Bank, HNB, Nations Trust Bank, American Express (NTB),
+        People's Bank, Bank of Ceylon and DFCC Bank.
 
         All query parameters are optional and combinable. Filters are applied with AND logic
         (e.g. `bank=hnb&category=dining` returns HNB dining offers only).
@@ -382,11 +383,19 @@ components:
         - sampath_bank
         - hnb
         - nations_trust_bank
+        - amex_ntb
+        - peoples_bank
+        - bank_of_ceylon
+        - dfcc_bank
       x-enumDescriptions:
         commercial_bank: Commercial Bank of Ceylon
         sampath_bank: Sampath Bank
         hnb: Hatton National Bank
         nations_trust_bank: Nations Trust Bank
+        amex_ntb: American Express (Nations Trust Bank)
+        peoples_bank: People's Bank
+        bank_of_ceylon: Bank of Ceylon
+        dfcc_bank: DFCC Bank
 
     Category:
       type: string

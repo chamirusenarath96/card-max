@@ -4,6 +4,7 @@ import { CrawlerRunModel, type ICrawlerRun } from "@/lib/models/crawlerRun.model
 import { CheckCircle, XCircle, Clock } from "lucide-react";
 import { OffersTrendChart, type DailyPoint } from "./OffersTrendChart";
 import { latestBankResults, indexRunsByGithubId, formatDatesInferred, formatSkippedInvalid } from "./runStats";
+import { ADMIN_BANK_LABELS } from "../bankLabels";
 
 const REPO = "chamirusenarath96/card-max";
 const GH_HEADERS: HeadersInit = {
@@ -14,15 +15,7 @@ const GH_HEADERS: HeadersInit = {
     : {}),
 };
 
-const BANK_LABELS: Record<string, string> = {
-  commercial_bank:    "Commercial Bank",
-  sampath_bank:       "Sampath Bank",
-  hnb:                "HNB",
-  nations_trust_bank: "Nations Trust Bank",
-  amex_ntb:           "American Express",
-  peoples_bank:       "People's Bank",
-  bank_of_ceylon:     "Bank of Ceylon",
-};
+const BANK_LABELS: Record<string, string> = ADMIN_BANK_LABELS;
 
 const ALL_BANKS = Object.keys(BANK_LABELS);
 

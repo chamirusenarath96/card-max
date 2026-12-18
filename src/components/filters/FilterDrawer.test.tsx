@@ -231,6 +231,20 @@ describe("FilterDrawer", () => {
     expect(new URLSearchParams(url.split("?")[1]).getAll("bank")).toEqual(["peoples_bank", "hnb"]);
   });
 
+  // ── Spec 091: DFCC Bank ───────────────────────────────────────────────────
+
+  it("091 AC12 — DFCC Bank chip is listed and Apply pushes bank=dfcc_bank", async () => {
+    render(<FilterDrawer />);
+    fireEvent.click(screen.getByTestId("filter-drawer-trigger"));
+    const chip = await screen.findByTestId("bank-filter-dfcc_bank");
+    expect(chip).toHaveTextContent("DFCC Bank");
+    fireEvent.click(chip);
+    expect(chip).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByTestId("apply-filters"));
+    const url = mockNavigate.mock.calls[0]![0] as string;
+    expect(new URLSearchParams(url.split("?")[1]).getAll("bank")).toEqual(["dfcc_bank"]);
+  });
+
   it("AC2 — clicking a selected bank chip again deselects it", async () => {
     render(<FilterDrawer />);
     fireEvent.click(screen.getByTestId("filter-drawer-trigger"));

@@ -26,6 +26,7 @@ export const EXPECTED_BANKS = [
   "amex_ntb",
   "peoples_bank",
   "bank_of_ceylon",
+  "dfcc_bank",
 ] as const;
 
 export interface BankFailure {
