@@ -21,6 +21,10 @@
  * new category pages, detail-page description + fallbacks, fetch-once + cap,
  * detail-page dates, stable title/merchant. Fixtures in __fixtures__/amex/ are
  * trimmed real captures of americanexpress.lk.
+ *
+ * Spec 103 additions (describe "spec 103"): regional index → city pages →
+ * one offer per merchant (parseRegionalPage), #slug sourceUrl, upsert-key
+ * dedupe, failure isolation, extra date forms (extractDates).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import fs from "node:fs";
@@ -43,7 +47,12 @@ import {
   stripNonContent,
   looksLikeTemplate,
   AMEX_DETAIL_CONCURRENCY,
+  AMEX_DETAIL_DELAY_MS,
   AMEX_DETAIL_MAX_PAGES,
+  AMEX_REGIONAL_INDEX_URL,
+  parseRegionalPage,
+  extractDates,
+  slugify,
 } from "./amex";
 import { fetchHtmlSessioned, pLimit } from "../utils/http";
 
@@ -559,5 +568,199 @@ describe("spec 102 — junk offer, categories, detail pages", () => {
     const [offer] = await scrape();
     expect(offer!.title).toBe("Companion dines for free");
     expect(offer!.merchant).toBe("Companion dines for free");
+  });
+});
+
+// ── Spec 103 — regional offers ───────────────────────────────────────────────
+
+const REGIONAL = `${BASE}/regional-offers`;
+const AVISSAWELLA = `${REGIONAL}/avissawella-offers`;
+const ANURADHAPURA = `${REGIONAL}/anuradhapura-offers`;
+const EMBILIPITIYA = `${REGIONAL}/embilipitiya-offers`;
+
+/** Serves the regional index + city fixtures; `overrides` replace any URL; other pages are empty. */
+function routeRegional(overrides: Record<string, string | Error> = {}) {
+  const pages: Record<string, string> = {
+    [AMEX_REGIONAL_INDEX_URL]: fixture("regional-index.html"),
+    [AVISSAWELLA]: fixture("regional-avissawella.html"),
+    [ANURADHAPURA]: fixture("regional-anuradhapura.html"),
+    [EMBILIPITIYA]: fixture("regional-embilipitiya.html"),
+  };
+  vi.mocked(fetchHtmlSessioned).mockImplementation(async (url: string) => {
+    const o = overrides[url];
+    if (o instanceof Error) throw o;
+    return o ?? pages[url] ?? EMPTY_HTML;
+  });
+}
+
+describe("spec 103 — regional offers", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("TC1: parseRegionalPage splits the real Avissawella capture into its 4 merchants", () => {
+    const merchants = parseRegionalPage(fixture("regional-avissawella.html"));
+    expect(merchants.map((m) => m.merchant)).toEqual(["CAFE PLUS", "RASHMI DRESS POINT", "DIHEIN FASHION", "RAJAGIRI"]);
+    expect(merchants[0]!.lines).toEqual([
+      "Enjoy 10% savings with your Nations Trust Bank American Express Credit Card",
+      "Valid at physical merchant outlets only",
+      "Valid from 15th November to 31st December 2026",
+    ]);
+    // The page heading is never a merchant or a body line.
+    expect(merchants.flatMap((m) => m.lines).some((l) => /Special Savings at/i.test(l))).toBe(false);
+  });
+
+  it("TC2: pasted third-party markup does not affect the split (real Anuradhapura capture)", () => {
+    const html = fixture("regional-anuradhapura.html");
+    expect(html).toContain("fai-CopilotMessage__content");
+    const merchants = parseRegionalPage(html);
+    expect(merchants.map((m) => m.merchant)).toEqual(["HOTEL RANDIYA ANURADHAPURA PVT LTD", "TN SUPER"]);
+    expect(merchants[1]!.lines).toEqual([
+      "Enjoy 5% savings with your Nations Trust Bank American Express Credit Card",
+      "Valid for bills above LKR 10,000 at physical merchant outlets only",
+      "Valid from 1st December to 31st December 2026",
+    ]);
+  });
+
+  it("TC3: an un-bolded merchant before an 'Enjoy' line still starts a merchant (real Embilipitiya capture)", () => {
+    const merchants = parseRegionalPage(fixture("regional-embilipitiya.html"));
+    expect(merchants[0]!.merchant).toBe("CENTAURIA WILD");
+    expect(merchants[0]!.lines[0]).toMatch(/^Enjoy 20% savings/);
+    expect(merchants.map((m) => m.merchant)).toContain("CENTURIA HILL RESORT");
+  });
+
+  it("TC4: bold 'Offer N' lines stay in the body; empty bold runs and a bold inline label are ignored", () => {
+    const html = `<div id="nav-home"><div class="offerdetail-text">
+      <p><strong>Special Savings at Borella with your Nations Trust Bank American Express Credit Card</strong></p>
+      <p><strong> </strong></p>
+      <p><strong>SKY PORT RESTAURANT</strong></p>
+      <p><strong>Offer 1: 20% savings</strong></p>
+      <p>Valid on event bills above LKR 200,000</p>
+      <p><strong>Offer 2: 15% savings</strong></p>
+      <p><strong>Note:</strong> dine-in only</p>
+      <p>Valid from 15th November to 31st December 2026</p>
+    </div></div>`;
+    const merchants = parseRegionalPage(html);
+    expect(merchants).toEqual([
+      {
+        merchant: "SKY PORT RESTAURANT",
+        lines: [
+          "Offer 1: 20% savings",
+          "Valid on event bills above LKR 200,000",
+          "Offer 2: 15% savings",
+          "Note: dine-in only",
+          "Valid from 15th November to 31st December 2026",
+        ],
+      },
+    ]);
+    expect(parseRegionalPage("<html><body>no panes</body></html>")).toEqual([]);
+  });
+
+  it("TC5: scrape() emits one offer per merchant with the key fields and a #slug sourceUrl", async () => {
+    routeRegional();
+
+    const offers = await scrape();
+
+    expect(offers).toHaveLength(4 + 2 + parseRegionalPage(fixture("regional-embilipitiya.html")).length);
+    const cafe = offers.find((o) => o.merchant === "CAFE PLUS")!;
+    expect(cafe).toMatchObject({
+      bank: "amex_ntb",
+      title: "CAFE PLUS",
+      offerType: "percentage",
+      discountPercentage: 10,
+      category: "dining",
+      sourceUrl: `${AVISSAWELLA}#cafe-plus`,
+    });
+    expect(cafe.validFrom).toEqual(new Date(2026, 10, 15));
+    expect(cafe.validUntil).toEqual(new Date(2026, 11, 31));
+    expect(cafe.description).toBe(
+      "Enjoy 10% savings with your Nations Trust Bank American Express Credit Card\n" +
+        "Valid at physical merchant outlets only\n" +
+        "Valid from 15th November to 31st December 2026"
+    );
+    // Fashion → shopping via detectCategory; no keyword → "other".
+    expect(offers.find((o) => o.merchant === "DIHEIN FASHION")!.category).toBe("shopping");
+    expect(offers.find((o) => o.merchant === "RAJAGIRI")!.category).toBe("other");
+    expect(offers.find((o) => o.merchant === "HOTEL RANDIYA ANURADHAPURA PVT LTD")!.category).toBe("travel");
+    expect(new Set(offers.map((o) => o.sourceUrl)).size).toBe(offers.length);
+    expect(slugify("CHAMATHKA - (DE ANGELO PVT LTD)")).toBe("chamathka-de-angelo-pvt-ltd");
+  });
+
+  it("TC6: city pages go through pLimit (concurrency 3, 800 ms); only regional tiles are fetched", async () => {
+    routeRegional();
+
+    await scrape();
+
+    const calls = vi.mocked(fetchHtmlSessioned).mock.calls;
+    const cityCalls = calls.filter(([u]) => u.startsWith(`${REGIONAL}/`));
+    expect(cityCalls.map(([u]) => u).sort()).toEqual([ANURADHAPURA, AVISSAWELLA, EMBILIPITIYA]);
+    for (const c of cityCalls) expect(c[3]).toBe(AMEX_DETAIL_DELAY_MS);
+    // The tiles' calendar links (/offers/calendar/…) are never fetched.
+    expect(calls.some(([u]) => u.includes("/calendar/"))).toBe(false);
+    expect(vi.mocked(pLimit)).toHaveBeenCalledWith(expect.any(Array), AMEX_DETAIL_CONCURRENCY);
+    expect(AMEX_DETAIL_CONCURRENCY).toBe(3);
+    expect(AMEX_DETAIL_DELAY_MS).toBe(800);
+  });
+
+  it("TC7: a regional merchant already scraped from a flat category is skipped", async () => {
+    routeRegional({ [`${BASE}/dining-offers`]: card("cafe-plus", "Cafe Plus") });
+
+    const offers = await scrape();
+
+    const cafes = offers.filter((o) => o.merchant.toLowerCase() === "cafe plus");
+    expect(cafes).toHaveLength(1);
+    expect(cafes[0]!.sourceUrl).toBe(`${BASE}/dining-offers/cafe-plus`);
+    expect(offers.some((o) => o.merchant === "RASHMI DRESS POINT")).toBe(true);
+  });
+
+  it("TC8: a failing city page or error index never drops flat-category offers", async () => {
+    routeRegional({
+      [`${BASE}/dining-offers`]: card("real", "Real Cafe"),
+      [AVISSAWELLA]: new Error("ECONNRESET"),
+      [ANURADHAPURA]: ERROR_HTML,
+    });
+    const offers = await scrape();
+    expect(offers.map((o) => o.merchant)).toContain("Real Cafe");
+    expect(offers.some((o) => o.sourceUrl.startsWith(AVISSAWELLA))).toBe(false);
+    expect(offers.some((o) => o.sourceUrl.startsWith(ANURADHAPURA))).toBe(false);
+    expect(offers.some((o) => o.sourceUrl.startsWith(EMBILIPITIYA))).toBe(true);
+
+    vi.clearAllMocks();
+    routeRegional({ [`${BASE}/dining-offers`]: card("real", "Real Cafe"), [AMEX_REGIONAL_INDEX_URL]: new Error("timeout") });
+    expect((await scrape()).map((o) => o.merchant)).toEqual(["Real Cafe"]);
+
+    vi.clearAllMocks();
+    routeRegional({ [`${BASE}/dining-offers`]: card("real", "Real Cafe"), [AMEX_REGIONAL_INDEX_URL]: BLOCK_HTML });
+    expect((await scrape()).map((o) => o.merchant)).toEqual(["Real Cafe"]);
+  });
+
+  it("TC9: extractDates handles the regional date forms", () => {
+    expect(extractDates("Valid from 20th to 31st December 2026")).toEqual({
+      validFrom: new Date(2026, 11, 20),
+      validUntil: new Date(2026, 11, 31),
+    });
+    expect(extractDates("Valid from 19 th to 21 st December 2026")).toEqual({
+      validFrom: new Date(2026, 11, 19),
+      validUntil: new Date(2026, 11, 21),
+    });
+    expect(extractDates("Valid from 1st December 2026 to 5th January 2027")).toEqual({
+      validFrom: new Date(2026, 11, 1),
+      validUntil: new Date(2027, 0, 5),
+    });
+    expect(extractDates("Valid on Mondays and Wednesdays from 16th November to 30th December 2026")).toEqual({
+      validFrom: new Date(2026, 10, 16),
+      validUntil: new Date(2026, 11, 30),
+    });
+    expect(extractDates("Valid for bills above LKR 6,000\nValid on 15th and 16th December 2026")).toEqual({
+      validFrom: new Date(2026, 11, 15),
+      validUntil: new Date(2026, 11, 16),
+    });
+    expect(extractDates("Valid on clothing on 16th November and 14th December 2026")).toEqual({
+      validFrom: new Date(2026, 10, 16),
+      validUntil: new Date(2026, 11, 14),
+    });
+    expect(extractDates("Valid on all days except 25 December 2026")).toEqual({});
+    // Unchanged forms
+    expect(extractDates("Valid till 31st May 2026")).toEqual({ validFrom: undefined, validUntil: new Date(2026, 4, 31) });
   });
 });

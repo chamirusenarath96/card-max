@@ -55,7 +55,7 @@ This spec fixes all three for the flat categories. It also fills in the Amex fin
 
 ### Out of Scope (follow-ups)
 - **Regional offers** (`/en/offers/regional-offers`): 58 city pages, each with several merchants as
-  free text, some with pasted third-party markup. They need a dedicated multi-offer parser.
+  free text, some with pasted third-party markup. They need a dedicated multi-offer parser. Done in spec 103 (`103-amex-regional-offers.md`).
 - **Global offers:** 10 country pages that only link to an external site. There is nothing to scrape.
 - **Telecommunications:** the page currently has no offers.
 - **Real merchant from the detail page:** the detail page names it ("…at Kebabs & Kurries - ITC

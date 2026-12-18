@@ -1,7 +1,8 @@
 /**
  * American Express NTB (americanexpress.lk) offer scraper
  * Spec: specs/features/010-amex-offers.md,
- *       specs/features/102-amex-junk-offer-categories-detail-pages.md
+ *       specs/features/102-amex-junk-offer-categories-detail-pages.md,
+ *       specs/features/103-amex-regional-offers.md
  *
  * The americanexpress.lk site is server-side rendered — plain HTTP works.
  * Offers are organised by category pages under /en/offers/<category>.
@@ -13,7 +14,10 @@
  *      first — the page's "load more" jQuery template contains an alloffer-heading.
  *   3. Fetch each unique detail page (concurrency 3) for the full offer text and
  *      special terms (spec 102); any failure keeps the listing-card description.
- *   4. On any error: log warning and return [] — never crash the crawl
+ *   4. Regional offers (spec 103): fetch the regional index, then each city page
+ *      (same pLimit pattern), and split each page's free text into one offer per
+ *      merchant (`parseRegionalPage`).
+ *   5. On any error: log warning and return [] — never crash the crawl
  */
 import { ScrapedOfferSchema, type ScrapedOffer } from "../../specs/data/offer.schema";
 import { parseDiscount } from "../utils/parseDiscount";
@@ -48,6 +52,10 @@ export const AMEX_DETAIL_MAX_PAGES = 400;
 /** Concurrent detail fetches and per-request delay (spec 083 starting values). */
 export const AMEX_DETAIL_CONCURRENCY = 3;
 export const AMEX_DETAIL_DELAY_MS = 800;
+
+/** Regional index (spec 103) and the most city pages fetched per crawl. */
+export const AMEX_REGIONAL_INDEX_URL = `${BASE_URL}/en/offers/regional-offers`;
+export const AMEX_REGIONAL_MAX_PAGES = 100;
 
 const MONTH_MAP: Record<string, number> = {
   january: 1, february: 2, march: 3, april: 4,
@@ -128,6 +136,8 @@ export async function scrape(): Promise<ScrapedOffer[]> {
         console.warn("[amex] Offer failed validation:", result.error.flatten());
       }
     }
+
+    allOffers.push(...(await scrapeRegional(cookieJar, allOffers)));
   } catch (err) {
     console.error("[amex] Scrape failed:", err);
     return [];
@@ -307,31 +317,227 @@ function extractConditionsText(cardInner: string, merchant: string, validityText
   return withoutValidity ? text.replace(/^(?:\.{3}|…)\s*/, "") : "";
 }
 
+// ── Regional offers (spec 103) ───────────────────────────────────────────────
+
+/** One merchant's block of a regional city page. */
+export type RegionalMerchant = { merchant: string; lines: string[] };
+
+/** Marks the start/end of a `<strong>` run so it survives `htmlToStructuredText`. */
+const BOLD = "\uE010";
+
+/**
+ * Fetches the regional index and every city page (concurrency
+ * `AMEX_DETAIL_CONCURRENCY`, capped at `AMEX_REGIONAL_MAX_PAGES`) and returns one
+ * offer per merchant. A merchant whose name already came from `existing` (flat
+ * categories) or an earlier city is skipped: the DB upserts on
+ * bank + merchant + title (spec 103 AC8). Never throws (AC9).
+ */
+async function scrapeRegional(cookieJar: Map<string, string>, existing: ScrapedOffer[]): Promise<ScrapedOffer[]> {
+  let cityUrls: string[];
+  try {
+    const html = await fetchHtmlSessioned(AMEX_REGIONAL_INDEX_URL, cookieJar, BASE_URL, 500);
+    if (isBlockPage(html) || isErrorPage(html)) {
+      console.warn("[amex] Regional index unavailable");
+      return [];
+    }
+    cityUrls = [
+      ...new Set(
+        parseOfferCards(html)
+          .map((c) => c.detailUrl)
+          .filter((u) => /\/offers\/regional-offers\/[^/]+$/i.test(u))
+      ),
+    ];
+  } catch (err) {
+    console.warn("[amex] Failed to fetch regional index:", (err as Error).message);
+    return [];
+  }
+  if (cityUrls.length > AMEX_REGIONAL_MAX_PAGES) {
+    console.warn(`[amex] ${cityUrls.length} regional pages, fetching the first ${AMEX_REGIONAL_MAX_PAGES}`);
+  }
+  const targets = cityUrls.slice(0, AMEX_REGIONAL_MAX_PAGES);
+
+  const pages = await pLimit(
+    targets.map((url) => async () => {
+      try {
+        const html = await fetchHtmlSessioned(url, cookieJar, BASE_URL, AMEX_DETAIL_DELAY_MS);
+        if (isBlockPage(html) || isErrorPage(html)) {
+          console.warn(`[amex] Regional page unavailable: ${url}`);
+          return { url, merchants: [] as RegionalMerchant[] };
+        }
+        return { url, merchants: parseRegionalPage(html) };
+      } catch (err) {
+        console.warn(`[amex] Regional page failed ${url}:`, (err as Error).message);
+        return { url, merchants: [] as RegionalMerchant[] };
+      }
+    }),
+    AMEX_DETAIL_CONCURRENCY
+  );
+
+  const taken = new Set(existing.map((o) => o.merchant.toLowerCase()));
+  const out: ScrapedOffer[] = [];
+  let skipped = 0;
+  for (const { url, merchants } of pages) {
+    for (const m of merchants) {
+      const key = m.merchant.substring(0, 200).toLowerCase();
+      if (taken.has(key)) {
+        skipped++;
+        console.warn(`[amex] Regional merchant "${m.merchant}" already scraped, skipping (${url})`);
+        continue;
+      }
+      const offer = buildRegionalOffer(m, url);
+      if (offer) {
+        taken.add(key);
+        out.push(offer);
+      }
+    }
+  }
+  console.log(`[amex] regional: ${targets.length} city pages, ${out.length} offers, ${skipped} duplicate merchants`);
+  return out;
+}
+
+const OFFER_LINE_RE = /^enjoy\b|\d\s*%|^offer\s*\d/i;
+
+function buildRegionalOffer(m: RegionalMerchant, cityUrl: string): ScrapedOffer | undefined {
+  const body = m.lines.join("\n");
+  const offerLine = m.lines.find((l) => OFFER_LINE_RE.test(l)) ?? m.lines[0]!;
+  const { validFrom, validUntil } = extractDates(body);
+  const raw: Partial<ScrapedOffer> = {
+    bank: "amex_ntb",
+    bankDisplayName: "American Express (NTB)",
+    title: m.merchant.substring(0, 300),
+    merchant: m.merchant.substring(0, 200),
+    description: truncateDescription(body) || undefined,
+    ...parseDiscount(offerLine),
+    category: detectCategory(m.merchant, body) ?? "other",
+    validFrom,
+    validUntil,
+    sourceUrl: `${cityUrl}#${slugify(m.merchant)}`,
+    scrapedAt: new Date(),
+  };
+  const result = ScrapedOfferSchema.safeParse(raw);
+  if (result.success) return result.data;
+  console.warn("[amex] Regional offer failed validation:", result.error.flatten());
+  return undefined;
+}
+
+export function slugify(text: string): string {
+  return text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+}
+
+/**
+ * Splits a regional city page's `#nav-home .offerdetail-text` block into
+ * merchants (spec 103). Works on text, not div structure: some pages contain
+ * pasted third-party markup. Bold lines start merchants unless they are empty
+ * or read like an offer ("Offer 1: 20% savings"); the page heading is skipped;
+ * an un-bolded name right before an "Enjoy …" line also starts a merchant.
+ */
+export function parseRegionalPage(html: string): RegionalMerchant[] {
+  const clean = stripNonContent(html);
+  const homeAt = clean.search(/id="nav-home"/i);
+  if (homeAt < 0) return [];
+  const block = detailBlockAfter(clean, homeAt).replace(
+    /<strong\b[^>]*>([\s\S]*?)<\/strong\s*>/gi,
+    (_, inner: string) => `${BOLD}${inner}${BOLD}`
+  );
+  const lines = htmlToStructuredText(block)
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l !== "");
+
+  const merchants: RegionalMerchant[] = [];
+  let current: RegionalMerchant | undefined;
+  const start = (name: string) => {
+    current = { merchant: name, lines: [] };
+    merchants.push(current);
+  };
+
+  lines.forEach((line, i) => {
+    // Bold only when the whole line is one bold run — not "<strong>Note:</strong> text".
+    const bold = line.startsWith(BOLD) && line.endsWith(BOLD);
+    const text = line.replace(new RegExp(BOLD, "g"), "").replace(/\s+/g, " ").trim();
+    if (!text) return;
+    if (/savings\s+at\b[\s\S]*\bwith\s+your\s+Nations\s+Trust/i.test(text)) {
+      current = undefined; // page heading
+      return;
+    }
+    const next = (lines[i + 1] ?? "").replace(new RegExp(BOLD, "g"), "").trim();
+    const isMerchant = bold
+      ? !/%|savings|^offer\s*\d/i.test(text)
+      : /^enjoy\b/i.test(next) &&
+        !/^(?:enjoy|valid)\b|^•/i.test(text) &&
+        text.length <= 80 &&
+        (!current || current.lines.length === 0 || current.lines.some((l) => /^valid\s+(?:from|till|until)\b/i.test(l)));
+    if (isMerchant) start(text);
+    else current?.lines.push(text);
+  });
+
+  return merchants.filter((m) => m.lines.length > 0);
+}
+
 // ── Data extraction helpers ──────────────────────────────────────────────────
 
-function extractDates(text: string): { validFrom?: Date; validUntil?: Date } {
+export function extractDates(text: string): { validFrom?: Date; validUntil?: Date } {
   let validFrom: Date | undefined;
   let validUntil: Date | undefined;
 
+  // The first month/year may be omitted ("Valid from 20th to 31st December 2026"), the
+  // ordinal may follow a space ("19 th") and a weekday rule may come first ("Valid on
+  // Mondays from …") — regional pages, spec 103 AC7.
   const rangeRe =
-    /valid\s+from\s+(\d{1,2})(?:st|nd|rd|th)?\s+(\w+)(?:\s+(\d{4}))?\s+to\s+(\d{1,2})(?:st|nd|rd|th)?\s+(\w+)\s+(\d{4})/i;
+    /valid\b[^\n]{0,60}?\bfrom\s+(\d{1,2})\s*(?:st|nd|rd|th)?(?:\s+(?!to\b)([a-z]+))?(?:\s+(\d{4}))?\s+to\s+(\d{1,2})\s*(?:st|nd|rd|th)?\s+([a-z]+)\s+(\d{4})/i;
   const rangeMatch = text.match(rangeRe);
   if (rangeMatch) {
     const [, fromDay, fromMonth, fromYear, toDay, toMonth, toYear] = rangeMatch;
-    validFrom = buildDate(fromDay!, fromMonth!, fromYear ?? toYear!);
+    validFrom = buildDate(fromDay!, fromMonth ?? toMonth!, fromYear ?? toYear!);
     validUntil = buildDate(toDay!, toMonth!, toYear!);
     return { validFrom, validUntil };
   }
 
   const tillRe =
-    /valid\s+(?:till|until|through)\s+(\d{1,2})(?:st|nd|rd|th)?\s+(\w+)\s+(\d{4})/i;
+    /valid\s+(?:till|until|through)\s+(\d{1,2})\s*(?:st|nd|rd|th)?\s+(\w+)\s+(\d{4})/i;
   const tillMatch = text.match(tillRe);
   if (tillMatch) {
     const [, day, month, year] = tillMatch;
     validUntil = buildDate(day!, month!, year!);
+    return { validFrom, validUntil };
   }
 
-  return { validFrom, validUntil };
+  return extractDayList(text);
+}
+
+/**
+ * "Valid on 9th, 16th and 22nd December 2026" / "Valid on 16th November and 14th
+ * December 2026" → first and last listed day (spec 103 AC7). Each day takes the next
+ * month named after it; the year is the one closing the list. The exact days stay
+ * in the description.
+ */
+function extractDayList(text: string): { validFrom?: Date; validUntil?: Date } {
+  for (const line of text.split("\n")) {
+    if (!/\bvalid\b/i.test(line)) continue;
+    // "Valid on 9th, …" or "Valid on clothing on 18th, …": the list starts at a day number.
+    const list = line.match(/\bon\s+(\d{1,2}(?:\d{1,2}|[a-z]+|[ ,&])*?)\s(\d{4})\b/i);
+    if (!list) continue;
+    const year = list[2]!;
+    // Ordinal suffixes are dropped; any other word ("except", "weekends") means it is not a plain day list.
+    const tokens = (list[1]!.match(/\d{1,2}|[a-z]+/gi) ?? []).filter((t) => !/^(?:st|nd|rd|th|and)$/i.test(t));
+    if (tokens.some((t) => !/^\d/.test(t) && !MONTH_MAP[t.toLowerCase()])) continue;
+    const dates: Date[] = [];
+    let pending: string[] = [];
+    for (const tok of tokens) {
+      if (/^\d/.test(tok)) pending.push(tok);
+      else {
+        for (const day of pending) {
+          const d = buildDate(day, tok, year);
+          if (d) dates.push(d);
+        }
+        pending = [];
+      }
+    }
+    if (dates.length === 0) continue;
+    const times = dates.map((d) => d.getTime());
+    return { validFrom: new Date(Math.min(...times)), validUntil: new Date(Math.max(...times)) };
+  }
+  return {};
 }
 
 function buildDate(day: string, month: string, year: string): Date | undefined {
