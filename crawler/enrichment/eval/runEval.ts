@@ -13,7 +13,8 @@
  * more than 5 points below the recorded baseline (`search-eval.yml`);
  * `--write-baseline` saves this run's numbers in the baseline format.
  * `--sweep` also prints hybrid recall / MRR and the number of surviving vector
- * hits for a range of `MIN_VECTOR_SCORE` cut-offs (used to tune it).
+ * hits for a range of `MIN_VECTOR_SCORE` cut-offs, then hybrid recall / MRR
+ * for a grid of RRF k × vector weight × keyword depth (used to tune them).
  *
  * `--corpus` is a JSON file holding either an offer array or a
  * `GET /api/offers` response page (`{ data: [...] }`), or several pages
@@ -31,7 +32,9 @@ import {
   evaluate,
   formatReport,
   formatSweep,
+  formatFusionSweep,
   sweepCutoffs,
+  sweepFusion,
   toBaseline,
   type EmbedFn,
   type EvalBaseline,
@@ -285,6 +288,9 @@ async function main(): Promise<number> {
     const sweep = await sweepCutoffs({ offers, queries, embed, offerVectors });
     console.log("\nvector score cut-off sweep:");
     console.log(formatSweep(sweep));
+    const fusion = await sweepFusion({ offers, queries, embed, offerVectors, minVectorScore: args.fromDb ? MIN_VECTOR_SCORE : undefined });
+    console.log("\nfusion sweep (best first):");
+    console.log(formatFusionSweep(fusion));
   }
 
   if (args.writeBaseline) {
