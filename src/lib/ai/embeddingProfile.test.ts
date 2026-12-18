@@ -234,6 +234,10 @@ describe("selectEmbeddingTransportKind", () => {
   it.each([
     [{ AI_GATEWAY_API_KEY: "k", GEMINI_API_KEY: "g" }, "gateway"],
     [{ VERCEL_OIDC_TOKEN: "t" }, "gateway"],
+    // Vercel Functions: OIDC token comes per request in a header, not process.env
+    [{ VERCEL: "1" }, "gateway"],
+    [{ VERCEL: "1", GEMINI_API_KEY: "g" }, "gateway"],
+    [{ VERCEL: "0", GEMINI_API_KEY: "g" }, "gemini-direct"],
     [{ GEMINI_API_KEY: "g" }, "gemini-direct"],
     [{ AI_GATEWAY_API_KEY: "", GEMINI_API_KEY: "g" }, "gemini-direct"], // unset GitHub secret → ""
     [{}, null],

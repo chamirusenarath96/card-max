@@ -118,7 +118,7 @@ describe("getQueryEmbedding", () => {
   });
 
   describe("default embedder without embedding credentials", () => {
-    const KEYS = ["GEMINI_API_KEY", "AI_GATEWAY_API_KEY", "VERCEL_OIDC_TOKEN"] as const;
+    const KEYS = ["GEMINI_API_KEY", "AI_GATEWAY_API_KEY", "VERCEL_OIDC_TOKEN", "VERCEL"] as const;
     const saved = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
     afterEach(() => {
       for (const k of KEYS) {
@@ -135,6 +135,13 @@ describe("getQueryEmbedding", () => {
     it("does not skip when only gateway credentials are set (spec 100)", async () => {
       for (const k of KEYS) delete process.env[k];
       process.env.AI_GATEWAY_API_KEY = "vck_test";
+      const cache = memoryCache({ pizza: new Array<number>(768).fill(0.1) });
+      expect(await getQueryEmbedding("pizza", { cache })).toHaveLength(768);
+      expect(cache.get).toHaveBeenCalled();
+    });
+    it("does not skip on Vercel, where the OIDC token comes per request (spec 100)", async () => {
+      for (const k of KEYS) delete process.env[k];
+      process.env.VERCEL = "1";
       const cache = memoryCache({ pizza: new Array<number>(768).fill(0.1) });
       expect(await getQueryEmbedding("pizza", { cache })).toHaveLength(768);
       expect(cache.get).toHaveBeenCalled();

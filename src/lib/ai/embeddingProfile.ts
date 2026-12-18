@@ -171,10 +171,16 @@ export type EmbeddingTransportKind = "gateway" | "gemini-direct";
 /**
  * Which transport the current configuration selects, or null when none is
  * configured: the gateway when `AI_GATEWAY_API_KEY` or `VERCEL_OIDC_TOKEN` is
- * set, otherwise the direct Gemini API when `GEMINI_API_KEY` is set.
+ * set or the code runs on Vercel, otherwise the direct Gemini API when
+ * `GEMINI_API_KEY` is set.
+ *
+ * On Vercel Functions the OIDC token is not in `process.env` at runtime: it
+ * arrives per request in the `x-vercel-oidc-token` header, which `@vercel/oidc`
+ * (used by the `ai` gateway provider) reads from the request context. So
+ * `VERCEL=1` alone means gateway credentials are available (spec 100).
  */
 export function selectEmbeddingTransportKind(env: NodeJS.ProcessEnv = process.env): EmbeddingTransportKind | null {
-  if (env.AI_GATEWAY_API_KEY || env.VERCEL_OIDC_TOKEN) return "gateway";
+  if (env.AI_GATEWAY_API_KEY || env.VERCEL_OIDC_TOKEN || env.VERCEL === "1") return "gateway";
   if (env.GEMINI_API_KEY) return "gemini-direct";
   return null;
 }
