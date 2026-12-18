@@ -35,6 +35,11 @@ this spec, **paid from gateway credits instead of BYOK**:
   `AI_GATEWAY_API_KEY` secret in the GitHub `Production` environment, and set
   a team AI Gateway budget (for example $1/month) as the hard ceiling. Leave
   auto top-up off
+- **Runtime detection on Vercel (fix, 2026-12-18):** on Vercel Functions the
+  OIDC token is sent per request in the `x-vercel-oidc-token` header and is
+  not in `process.env`, so `selectEmbeddingTransportKind()` also picks the
+  gateway when `VERCEL=1`. Before this, production search found no
+  credentials and silently ran keyword-only
 - This slice satisfies AC7–AC9 and AC15 for embeddings. AC16 is done for
   `embed.yml`, `.env.example` and CLAUDE.md; `enrich.yml` gets the key when
   the LLM router lands
