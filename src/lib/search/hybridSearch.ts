@@ -3,10 +3,10 @@
  * Spec: specs/features/087-offer-embeddings-semantic-search-rag.md
  *       (Architecture Decision §4; AC6, AC7, AC14, AC16)
  *
- * The top `HYBRID_CANDIDATES` keyword hits (Atlas `$search` + the route's
- * filters) and the top `HYBRID_CANDIDATES` vector hits (`$vectorSearch`,
- * non-expired pre-filter, min score, then the same filters) are fused with
- * RRF. Results are paginated as: the fused window first, then the remaining
+ * The top `HYBRID_FUSION.keywordCandidates` keyword hits (Atlas `$search` +
+ * the route's filters) and the top `HYBRID_CANDIDATES` vector hits
+ * (`$vectorSearch`, non-expired pre-filter, min score, then the same filters)
+ * are fused with weighted RRF (`HYBRID_FUSION`). Results are paginated as: the fused window first, then the remaining
  * keyword matches (keyword order) that are not already in the window, so no
  * offer appears twice across pages and `total` stays exact.
  *
@@ -18,11 +18,11 @@
 import type { PipelineStage } from "mongoose";
 import { OfferModel } from "../models/offer.model";
 import { OFFER_PUBLIC_PROJECTION } from "../offers/projection";
-import { fuseRankedIds, DEFAULT_RRF_K } from "./hybrid";
+import { fuseRankedIds, HYBRID_FUSION } from "./hybrid";
 import { buildVectorSearchPipeline } from "./vectorSearch";
 
-/** Candidate depth per list before fusion (§4: top 50 of each). */
-export const HYBRID_CANDIDATES = 50;
+/** Vector candidate depth before fusion (§4). */
+export const HYBRID_CANDIDATES = HYBRID_FUSION.vectorCandidates;
 
 export interface HybridPagePlan {
   /** Slice of the fused id list shown on this page. */
@@ -57,7 +57,12 @@ export interface HybridSearchOptions {
   skip: number;
   limit: number;
   rrfK?: number;
+  /** Vector hits fed into fusion. */
   candidates?: number;
+  /** Keyword hits fed into fusion. */
+  keywordCandidates?: number;
+  /** Weight of the vector list in RRF (keyword = 1). */
+  vectorWeight?: number;
 }
 
 export interface HybridSearchResult {
@@ -78,8 +83,10 @@ export async function runHybridSearch({
   queryVector,
   skip,
   limit,
-  rrfK = DEFAULT_RRF_K,
+  rrfK = HYBRID_FUSION.rrfK,
   candidates = HYBRID_CANDIDATES,
+  keywordCandidates = HYBRID_FUSION.keywordCandidates,
+  vectorWeight = HYBRID_FUSION.vectorWeight,
 }: HybridSearchOptions): Promise<HybridSearchResult | null> {
   const keywordBase: PipelineStage[] = [searchStage, { $match: filter }];
 
@@ -98,7 +105,7 @@ export async function runHybridSearch({
     OfferModel.aggregate<IdDoc>([
       ...keywordBase,
       { $sort: searchSort } as PipelineStage,
-      { $limit: candidates },
+      { $limit: keywordCandidates },
       { $project: { _id: 1 } },
     ]),
     OfferModel.aggregate<IdDoc>(vectorPipeline).catch((err: unknown) => {
@@ -121,13 +128,13 @@ export async function runHybridSearch({
   const keywordIds = toIds(keywordDocs);
   const vectorIds = toIds(vectorDocs);
 
-  const fused = fuseRankedIds([keywordIds, vectorIds], undefined, rrfK);
+  const fused = fuseRankedIds([keywordIds, vectorIds], undefined, rrfK, [1, vectorWeight]);
   const fusedRaw = fused.map((id) => rawIds.get(id));
   const notFused: PipelineStage = { $match: { _id: { $nin: fusedRaw } } };
 
   // Every keyword match is already in the fused list unless the keyword list was truncated.
   let restTotal = 0;
-  if (keywordIds.length >= candidates) {
+  if (keywordIds.length >= keywordCandidates) {
     const counted = await OfferModel.aggregate<{ total?: number }>([
       ...keywordBase,
       notFused,

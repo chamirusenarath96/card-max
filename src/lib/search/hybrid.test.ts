@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { reciprocalRankFusion, fuseRankedIds, DEFAULT_RRF_K } from "./hybrid";
+import { reciprocalRankFusion, fuseRankedIds, DEFAULT_RRF_K, HYBRID_FUSION } from "./hybrid";
 
 describe("reciprocalRankFusion (spec 087)", () => {
   it("defaults k to 60", () => {
@@ -51,5 +51,26 @@ describe("reciprocalRankFusion (spec 087)", () => {
   it("rejects an invalid k", () => {
     expect(() => reciprocalRankFusion([["a"]], -1)).toThrow(RangeError);
     expect(() => reciprocalRankFusion([["a"]], Number.NaN)).toThrow(RangeError);
+  });
+
+  it("weights each list's contribution (weighted RRF)", () => {
+    const [top] = reciprocalRankFusion([["a"], ["a"]], 10, [1, 2]);
+    expect(top.score).toBeCloseTo(1 / 11 + 2 / 11, 10);
+    // Equal ranks: the heavier list's id wins.
+    expect(fuseRankedIds([["k"], ["v"]], undefined, 60, [1, 2])).toEqual(["v", "k"]);
+    expect(fuseRankedIds([["k"], ["v"]], undefined, 60, [2, 1])).toEqual(["k", "v"]);
+  });
+
+  it("treats missing weights as 1 and rejects invalid ones", () => {
+    expect(fuseRankedIds([["a", "b"], ["d", "c"]], undefined, 60, [1])).toEqual(["a", "d", "b", "c"]);
+    expect(() => reciprocalRankFusion([["a"]], 60, [-1])).toThrow(RangeError);
+    expect(() => reciprocalRankFusion([["a"]], 60, [Number.NaN])).toThrow(RangeError);
+  });
+
+  it("exposes valid production fusion settings", () => {
+    expect(HYBRID_FUSION.rrfK).toBeGreaterThanOrEqual(0);
+    expect(HYBRID_FUSION.vectorWeight).toBeGreaterThan(0);
+    expect(HYBRID_FUSION.keywordCandidates).toBeGreaterThan(0);
+    expect(HYBRID_FUSION.vectorCandidates).toBeGreaterThan(0);
   });
 });

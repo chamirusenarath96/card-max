@@ -12,7 +12,7 @@
  * `$search` index covers (spec 013). It approximates — not reproduces — Atlas
  * Lucene scoring, which is fine for comparing strategies against each other.
  */
-import { fuseRankedIds, DEFAULT_RRF_K } from "../../../src/lib/search/hybrid";
+import { fuseRankedIds, HYBRID_FUSION } from "../../../src/lib/search/hybrid";
 
 export interface EvalOffer {
   _id: string;
@@ -209,8 +209,12 @@ export interface EvaluateOptions {
   embed?: EmbedFn;
   k?: number;
   rrfK?: number;
-  /** Candidate depth per list before fusion. */
+  /** Candidate depth per list before fusion (vector list; keyword list unless `keywordCandidates`). */
   candidates?: number;
+  /** Keyword hits fed into fusion (default `HYBRID_FUSION.keywordCandidates`). */
+  keywordCandidates?: number;
+  /** Weight of the vector list in RRF, keyword = 1 (default `HYBRID_FUSION.vectorWeight`). */
+  vectorWeight?: number;
   /** MRR depth (default 10). */
   mrrK?: number;
   /**
@@ -230,8 +234,10 @@ export async function evaluate({
   queries,
   embed,
   k = 5,
-  rrfK = DEFAULT_RRF_K,
-  candidates = 50,
+  rrfK = HYBRID_FUSION.rrfK,
+  candidates = HYBRID_FUSION.vectorCandidates,
+  keywordCandidates = HYBRID_FUSION.keywordCandidates,
+  vectorWeight = HYBRID_FUSION.vectorWeight,
   mrrK = 10,
   offerVectors: precomputed,
   minVectorScore,
@@ -263,7 +269,9 @@ export async function evaluate({
       offerVectors && queryVectors
         ? vectorRank(queryVectors[i], offerVectors, candidates, minCosine)
         : [];
-    const hybrid = offerVectors ? fuseRankedIds([keyword, vector], candidates, rrfK) : [];
+    const hybrid = offerVectors
+      ? fuseRankedIds([keyword.slice(0, keywordCandidates), vector], candidates, rrfK, [1, vectorWeight])
+      : [];
 
     const kw = recallAtK(keyword, offersById, q.expected, offers, k);
     if (kw === null) {
@@ -486,6 +494,85 @@ export function formatSweep(results: readonly CutoffResult[], candidates = 50): 
         `  ${r.minScore.toFixed(2)}     ${(2 * r.minScore - 1).toFixed(2)}    ${pct(r.hybridRecall).padStart(6)}      ${
           Number.isNaN(r.hybridMrr) ? "n/a" : r.hybridMrr.toFixed(3)
         }       ${pct(r.vectorRecall).padStart(6)}      ${r.meanKept.toFixed(1).padStart(5)}                    ${r.relevantKept}/${r.relevantTotal}`
+    ),
+  ].join("\n");
+}
+
+// ── Fusion sweep (spec 087 §4: weighted RRF tuning) ──────────────────────────
+
+export interface FusionSetting {
+  rrfK: number;
+  vectorWeight: number;
+  keywordCandidates: number;
+}
+
+export interface FusionResult extends FusionSetting {
+  hybridRecall: number;
+  hybridMrr: number;
+}
+
+/** Grid tried by `--sweep`; always includes the production setting. */
+export const DEFAULT_FUSION_GRID: {
+  rrfK: readonly number[];
+  vectorWeight: readonly number[];
+  keywordCandidates: readonly number[];
+} = {
+  rrfK: [10, 30, 60],
+  vectorWeight: [1, 1.5, 2, 3],
+  keywordCandidates: [10, 20, 50],
+};
+
+/**
+ * Scores every fusion setting in the grid (plus production's), best first by
+ * hybrid recall@k then MRR. Queries are embedded once.
+ */
+export async function sweepFusion(
+  options: Omit<EvaluateOptions, "rrfK" | "vectorWeight" | "keywordCandidates" | "embed"> & {
+    embed: EmbedFn;
+    grid?: typeof DEFAULT_FUSION_GRID;
+  }
+): Promise<FusionResult[]> {
+  const { grid = DEFAULT_FUSION_GRID, ...rest } = options;
+  const embed = memoizeEmbed(options.embed);
+  const settings: FusionSetting[] = [
+    {
+      rrfK: HYBRID_FUSION.rrfK,
+      vectorWeight: HYBRID_FUSION.vectorWeight,
+      keywordCandidates: HYBRID_FUSION.keywordCandidates,
+    },
+  ];
+  for (const rrfK of grid.rrfK)
+    for (const vectorWeight of grid.vectorWeight)
+      for (const keywordCandidates of grid.keywordCandidates) {
+        if (!settings.some((s) => s.rrfK === rrfK && s.vectorWeight === vectorWeight && s.keywordCandidates === keywordCandidates)) {
+          settings.push({ rrfK, vectorWeight, keywordCandidates });
+        }
+      }
+  const results: FusionResult[] = [];
+  for (const setting of settings) {
+    const report = await evaluate({ ...rest, ...setting, embed });
+    results.push({ ...setting, hybridRecall: report.meanRecall.hybrid, hybridMrr: report.meanMrr.hybrid });
+  }
+  return results.sort((a, b) => b.hybridRecall - a.hybridRecall || b.hybridMrr - a.hybridMrr);
+}
+
+/** Top `top` settings plus the production row, for the `--sweep` CLI. */
+export function formatFusionSweep(results: readonly FusionResult[], top = 15): string {
+  const isProd = (r: FusionSetting) =>
+    r.rrfK === HYBRID_FUSION.rrfK &&
+    r.vectorWeight === HYBRID_FUSION.vectorWeight &&
+    r.keywordCandidates === HYBRID_FUSION.keywordCandidates;
+  const shown = results.slice(0, top);
+  const prod = results.find(isProd);
+  if (prod && !shown.includes(prod)) shown.push(prod);
+  const pct = (n: number) => (Number.isNaN(n) ? "n/a" : `${(n * 100).toFixed(1)}%`);
+  return [
+    "RRF k  vector weight  keyword cands  hybrid R@5  hybrid MRR",
+    ...shown.map(
+      (r) =>
+        `  ${String(r.rrfK).padStart(3)}      ${r.vectorWeight.toFixed(1).padStart(4)}          ${String(r.keywordCandidates).padStart(3)}        ${pct(r.hybridRecall).padStart(6)}      ${
+          Number.isNaN(r.hybridMrr) ? "n/a" : r.hybridMrr.toFixed(3)
+        }${isProd(r) ? "   ← production" : ""}`
     ),
   ].join("\n");
 }

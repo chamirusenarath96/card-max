@@ -5,11 +5,11 @@
   "recallAt5": {
     "keyword": 0.328,
     "vector": 0.684,
-    "hybrid": 0.534
+    "hybrid": 0.667
   },
   "mrrAt10": {
     "keyword": 0.33,
     "vector": 0.585,
-    "hybrid": 0.531
+    "hybrid": 0.545
   }
 }

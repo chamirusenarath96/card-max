@@ -24,7 +24,11 @@ import {
   memoizeEmbed,
   formatSweep,
   DEFAULT_SWEEP_CUTOFFS,
+  sweepFusion,
+  formatFusionSweep,
+  DEFAULT_FUSION_GRID,
 } from "./eval";
+import { HYBRID_FUSION } from "../../../src/lib/search/hybrid";
 import {
   parseArgs,
   loadQueries,
@@ -143,7 +147,8 @@ describe("evaluate — recall@5 for three strategies on a fixture corpus (AC2)",
   it("reports keyword, vector and hybrid recall and skips queries with no present labels", async () => {
     const report = await evaluate({ offers: CORPUS, queries: QUERIES, embed: fakeEmbed });
     expect(report.k).toBe(5);
-    expect(report.rrfK).toBe(60);
+    // Defaults to the production fusion setting, so the eval scores what ships.
+    expect(report.rrfK).toBe(HYBRID_FUSION.rrfK);
     expect(report.evaluated).toBe(2);
     expect(report.skipped).toEqual(["gone"]);
     // keyword finds neither Ministry of Crab (no literal "seafood") nor Keells (no literal "food shopping")
@@ -462,5 +467,63 @@ describe("vector score cut-off sweep", () => {
 
   it("parseArgs reads --sweep", () => {
     expect(parseArgs(["--from-db", "--sweep"])).toEqual({ fromDb: true, sweep: true });
+  });
+});
+
+describe("fusion sweep (weighted RRF)", () => {
+  it("vectorWeight lets the vector list outrank keyword noise", async () => {
+    // Keyword finds only the "Seafood dinner deal" decoy; vector ranks Ministry of Crab first, the decoy second.
+    // k=1: plain RRF → decoy 1/2 + 1/3 beats crab 1/2; vector weight 4 → crab 4/2 beats decoy 1/2 + 4/3.
+    const offerVectors = new Map(Object.entries(CONCEPT));
+    const seafood = [QUERIES[0]];
+    const plain = await evaluate({ offers: CORPUS, queries: seafood, embed: fakeEmbed, offerVectors, k: 1, rrfK: 1, vectorWeight: 1 });
+    const weighted = await evaluate({ offers: CORPUS, queries: seafood, embed: fakeEmbed, offerVectors, k: 1, rrfK: 1, vectorWeight: 4 });
+    expect(plain.meanRecall.hybrid).toBe(0);
+    expect(weighted.meanRecall.hybrid).toBe(1);
+  });
+
+  it("keywordCandidates truncates only the keyword list fed into fusion", async () => {
+    const offerVectors = new Map(Object.entries(CONCEPT));
+    const report = await evaluate({ offers: CORPUS, queries: QUERIES, embed: fakeEmbed, offerVectors, keywordCandidates: 0 });
+    // With no keyword input, hybrid = vector; keyword recall itself is unchanged.
+    expect(report.meanRecall.hybrid).toBe(report.meanRecall.vector);
+    const full = await evaluate({ offers: CORPUS, queries: QUERIES, embed: fakeEmbed, offerVectors });
+    expect(report.meanRecall.keyword).toBe(full.meanRecall.keyword);
+  });
+
+  it("scores every grid setting plus production, best first, embedding queries once", async () => {
+    const embed = vi.fn(fakeEmbed);
+    const offerVectors = new Map(Object.entries(CONCEPT));
+    const grid = { rrfK: [10], vectorWeight: [1, 3], keywordCandidates: [5] };
+    const results = await sweepFusion({ offers: CORPUS, queries: QUERIES, embed, offerVectors, grid });
+    expect(embed).toHaveBeenCalledTimes(1);
+    const prodIncluded = results.some(
+      (r) =>
+        r.rrfK === HYBRID_FUSION.rrfK &&
+        r.vectorWeight === HYBRID_FUSION.vectorWeight &&
+        r.keywordCandidates === HYBRID_FUSION.keywordCandidates
+    );
+    expect(prodIncluded).toBe(true);
+    expect(results.length).toBeGreaterThanOrEqual(2);
+    for (let i = 1; i < results.length; i++) {
+      expect(results[i - 1].hybridRecall).toBeGreaterThanOrEqual(results[i].hybridRecall);
+    }
+    expect(DEFAULT_FUSION_GRID.vectorWeight).toContain(1);
+  });
+
+  it("formatFusionSweep marks the production row and keeps it when outside the top rows", () => {
+    const prod = { rrfK: HYBRID_FUSION.rrfK, vectorWeight: HYBRID_FUSION.vectorWeight, keywordCandidates: HYBRID_FUSION.keywordCandidates };
+    const other = { rrfK: 7, vectorWeight: 9, keywordCandidates: 3 };
+    const text = formatFusionSweep(
+      [
+        { ...other, hybridRecall: 0.9, hybridMrr: 0.8 },
+        { ...prod, hybridRecall: 0.5, hybridMrr: Number.NaN },
+      ],
+      1
+    );
+    expect(text).toContain("90.0%");
+    expect(text).toContain("9.0");
+    expect(text).toContain("← production");
+    expect(text).toContain("n/a");
   });
 });

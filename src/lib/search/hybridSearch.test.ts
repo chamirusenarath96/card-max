@@ -17,6 +17,7 @@ vi.mock("@/lib/models/offer.model", () => ({
 }));
 
 import { planHybridPage, runHybridSearch, HYBRID_CANDIDATES } from "./hybridSearch";
+import { HYBRID_FUSION } from "./hybrid";
 import { EMBEDDING_DIMS } from "@/lib/ai/embeddingProfile";
 
 const VECTOR = Array.from({ length: EMBEDDING_DIMS }, () => 0.1);
@@ -97,13 +98,13 @@ describe("runHybridSearch", () => {
   });
 
   it("fuses keyword and vector ids with RRF and returns docs in fused order (AC6)", async () => {
-    // "b" is in both lists → ranks first; then keyword #1 "a", vector #2 "v" ...
+    // "b" is in both lists → ranks first; then vector #2 "v" (weight 2) before keyword #1 "a".
     setupAggregate({ keyword: ["a", "b"], vector: ["b", "v"] });
     mockLean.mockResolvedValue([{ _id: "v" }, { _id: "a" }, { _id: "b" }]); // storage order
 
     const result = await runHybridSearch({ ...base, skip: 0, limit: 20 });
     expect(result).not.toBeNull();
-    expect(result!.raw.map((d) => d._id)).toEqual(["b", "a", "v"]);
+    expect(result!.raw.map((d) => d._id)).toEqual(["b", "v", "a"]);
     expect(result!.total).toBe(3);
     expect(result!.fused).toBe(3);
     expect(result!.vectorHits).toBe(2);
@@ -133,7 +134,7 @@ describe("runHybridSearch", () => {
   });
 
   it("counts and pages through keyword matches beyond the fused window", async () => {
-    const keyword = Array.from({ length: HYBRID_CANDIDATES }, (_, i) => `k${i}`);
+    const keyword = Array.from({ length: 50 }, (_, i) => `k${i}`);
     setupAggregate({ keyword, vector: ["v"], restCount: 7, rest: [{ _id: "k60" }, { _id: "k61" }] });
     // 51 fused; page 3 of 20 → window 40..51 (11) + 9 from the remainder
     mockLean.mockResolvedValue(
@@ -157,12 +158,31 @@ describe("runHybridSearch", () => {
   });
 
   it("does not query the remainder when the page lies inside the fused window", async () => {
-    const keyword = Array.from({ length: HYBRID_CANDIDATES }, (_, i) => `k${i}`);
+    const keyword = Array.from({ length: 50 }, (_, i) => `k${i}`);
     setupAggregate({ keyword, vector: ["v"], restCount: 7 });
     mockLean.mockResolvedValue([...keyword, "v"].map((_id) => ({ _id })));
     const result = await runHybridSearch({ ...base, skip: 0, limit: 20 });
     expect(result!.raw).toHaveLength(20);
     expect(mockAggregate.mock.calls.filter(([p]) => hasNin(p as Pipeline) && !hasCount(p as Pipeline))).toHaveLength(0);
+  });
+
+  it("limits the keyword list to HYBRID_FUSION.keywordCandidates", async () => {
+    setupAggregate({ keyword: ["a"], vector: ["v"] });
+    mockLean.mockResolvedValue([{ _id: "a" }, { _id: "v" }]);
+    await runHybridSearch({ ...base, skip: 0, limit: 20 });
+    const keywordPipeline = mockAggregate.mock.calls
+      .map(([p]) => p as Pipeline)
+      .find((p) => !isVectorPipeline(p) && !hasNin(p) && !hasCount(p))!;
+    expect(keywordPipeline).toContainEqual({ $limit: HYBRID_FUSION.keywordCandidates });
+  });
+
+  it("vectorWeight decides between equally ranked keyword and vector hits", async () => {
+    setupAggregate({ keyword: ["k"], vector: ["v"] });
+    mockLean.mockResolvedValue([{ _id: "k" }, { _id: "v" }]);
+    const heavy = await runHybridSearch({ ...base, skip: 0, limit: 20, vectorWeight: 2 });
+    expect(heavy!.raw.map((d) => d._id)).toEqual(["v", "k"]);
+    const light = await runHybridSearch({ ...base, skip: 0, limit: 20, vectorWeight: 0.5 });
+    expect(light!.raw.map((d) => d._id)).toEqual(["k", "v"]);
   });
 
   it("fetches window docs with find() (embedding is select:false) and drops missing ones", async () => {
