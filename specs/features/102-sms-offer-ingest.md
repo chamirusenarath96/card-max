@@ -6,6 +6,7 @@ sms-router#1. Owner request, 2026-12-18.
 
 ## Status
 - [x] Spec drafted
+- [x] Owner decisions recorded (2026-12-19)
 - [ ] Spec reviewed
 - [ ] Implementation started
 - [ ] Tests written
@@ -35,6 +36,12 @@ normal offer. Once published, the existing enrichment and embedding jobs pick it
   case, overlapping validity) so the owner can link it instead of creating a duplicate
 - Admin page `/admin/sms-offers`: list, edit draft fields, **Publish**, **Link to
   existing offer**, **Dismiss**
+- Admin page `/admin/sms-offers/resolve` (**Needs decision**): SMS offers that cannot
+  move on without an owner decision, grouped by reason, each with the actions that
+  settle it (owner request, 2026-12-19)
+- Slack alert from the extraction job when SMS offers need a decision. It carries counts
+  per reason and a link to the resolve page, never SMS text. Optional `SLACK_WEBHOOK_URL`;
+  skipped silently when unset (owner request, 2026-12-19)
 - `OfferSchema` gains `source: "crawler" | "sms"` (default `"crawler"`) and
   `smsOfferIds?: string[]`
 - Masking and one-time-code guards ported from expensetracker (defence in depth;
@@ -75,6 +82,21 @@ new `specs/data/smsOffer.schema.ts`.
 | `offerId` | string \| null | The offer that was published or linked |
 | `error` | string \| null | Extraction failure reason (no body text) |
 | `extractorVersion` | int | Bumped when the prompt or schema changes; allows re-extraction |
+| `resolution` | `{ reason, since }` \| null | Set when the item needs an owner decision (see "Needs decision" below), cleared when it is settled |
+| `resolutionAlertedAt` | Date \| null | When a Slack alert first covered this item; stops it being announced as new twice |
+
+**Resolution reasons** (`resolution.reason`), computed by the ingest endpoint and the
+extraction job:
+| Reason | When | Actions on the resolve page |
+|---|---|---|
+| `unknown_bank` | `bank` is null (sender not in `senderBanks.ts`) | **Choose bank** (moves it on to extraction or review); **Dismiss** |
+| `extraction_failed` | status `failed` | **Retry** (back to `received`); **Dismiss** |
+| `not_offer` | the extractor judged it not an offer | **Confirm, not an offer** (dismiss; shows the masked text to copy as a router fixture); **Treat as offer** (opens an empty draft form with the SMS beside it) |
+| `incomplete_draft` | the draft fails `OfferInputSchema` after the spec 084 date fallback (e.g. no merchant or category) | **Fill in and publish**; **Dismiss** |
+| `possible_duplicate` | `matchOfferIds` is not empty | **Link** to one candidate; **Publish as new**; **Dismiss** |
+
+One document `SmsOfferAlertState` (`sms_offer_alert_state`, singleton:
+`lastAlertAt`, `lastOpenCount`) keeps the Slack alerts from repeating.
 
 **Publishing** creates an offer through the existing `upsertOffers()` path with
 `source: "sms"`, `smsOfferIds: [id]` and `sourceUrl` set to the bank's offers listing
@@ -107,8 +129,8 @@ To be added to `specs/api/openapi.yaml`.
 ## UI Behaviour
 `/admin/sms-offers` (behind the existing admin auth in `src/app/admin/layout.tsx`;
 link added to `AdminSidebar.tsx`):
-- Tabs: **To review** (`extracted`), **Needs attention** (`failed`, `not_offer`,
-  unknown bank), **Done** (`published`, `linked`, `dismissed`)
+- Tabs: **To review** (`extracted` with no `resolution`), **Done** (`published`,
+  `linked`, `dismissed`). Items with a `resolution` live on the resolve page instead
 - Each row shows: bank, received date, `seenCount`, the masked SMS text, the draft fields
   in an editable form, and any candidate crawled offers (title, merchant, validity, link)
 - Actions:
@@ -118,6 +140,28 @@ link added to `AdminSidebar.tsx`):
     to `linked`. The crawled offer's content is not changed
   - **Dismiss**: sets the status to `dismissed`
   - **Re-extract**: sets the status back to `received`
+
+`/admin/sms-offers/resolve` (**Needs decision**, sidebar entry with a count badge of
+open items):
+- One section per resolution reason (table above), oldest first, each with the age of
+  the item, bank (or "unknown"), sender, `seenCount` and the masked SMS text
+- Each item shows only the actions for its reason. When an action settles it, the item
+  leaves the page with no reload, and the badge count drops
+- Empty state: "Nothing needs a decision" (`data-testid="resolve-empty"`)
+- All actions are server actions or `/api/admin/sms-offers/*` routes behind the admin
+  session. Every action records `resolvedAt` and the action taken on the SmsOffer
+
+**Slack alert** (in `crawler/sms/extractSmsOffers.ts`, after each run):
+- When at least one open item has `resolutionAlertedAt: null`, post one message to
+  `SLACK_WEBHOOK_URL`, for example: "card-max: 3 SMS offers need a decision
+  (unknown bank 1, possible duplicate 2). Resolve: <ADMIN_BASE_URL>/admin/sms-offers/resolve".
+  Then set `resolutionAlertedAt` on the items it covered
+- Reminder: if open items remain, none are new, and `lastAlertAt` is more than 7 days
+  ago, post "card-max: N SMS offers still need a decision (oldest X days)"
+- Never more than one message per run. The message holds counts, reasons and the link
+  only: never SMS text, sender IDs or merchant names
+- A Slack failure is logged and never fails the job or the extraction
+
 - Public offer pages: an offer with `source: "sms"` shows a small "From bank SMS" badge.
   Nothing else changes for visitors
 
@@ -141,6 +185,15 @@ link added to `AdminSidebar.tsx`):
 - [ ] AC17: No API response or log line contains `bodyMasked` except the admin list
 - [ ] AC18: Existing crawler offers get `source: "crawler"` by default (schema default; no migration needed for reads). The public API and the `OFFER_PUBLIC_PROJECTION` include `source`
 - [ ] AC19: Offer detail shows the "From bank SMS" badge only for `source:"sms"`
+- [ ] AC20: Each resolution reason is set in the case its table row describes, and cleared when the item is settled
+- [ ] AC21: `/admin/sms-offers/resolve` lists open items grouped by reason, oldest first, with only that reason's actions; the empty state shows when there are none
+- [ ] AC22: Each resolve action (choose bank, retry, confirm not an offer, treat as offer, fill in and publish, link, publish as new, dismiss) gives the expected status, clears `resolution` and records `resolvedAt`
+- [ ] AC23: The sidebar badge shows the number of open items, and is hidden at 0
+- [ ] AC24: The extraction job posts exactly one Slack message when new items need a decision, with counts per reason and the resolve link; it then sets `resolutionAlertedAt`
+- [ ] AC25: No message when there are no new items, except the 7-day reminder; never more than one message per run
+- [ ] AC26: Slack message text never contains SMS text, sender IDs or merchant names
+- [ ] AC27: `SLACK_WEBHOOK_URL` unset → no call; a Slack error → logged, job still exits 0
+- [ ] AC28: Resolve actions require an admin session (401 otherwise)
 
 ## Test Cases
 
@@ -163,6 +216,13 @@ link added to `AdminSidebar.tsx`):
 | logger capture has no body text | unit | AC17 |
 | source default + projection | unit | AC18 |
 | badge renders only for sms offers | component | AC19 |
+| resolution reason set/cleared per case | unit (`resolution.test.ts`) | AC20 |
+| resolve page groups, orders, shows reason-specific actions, empty state | component (`ResolveList.test.tsx`) | AC21, AC23 |
+| each resolve action | unit (action/route tests) | AC22, AC28 |
+| Slack alert new items / reminder / one per run | unit (`slackAlert.test.ts`, fetch mocked) | AC24, AC25 |
+| Slack text has no SMS text, sender or merchant | unit | AC26 |
+| webhook unset / Slack error | unit | AC27 |
+| resolve page renders list or empty state | e2e (`e2e/admin-sms-offers-resolve.spec.ts`, resilient pattern) | AC21 |
 | admin page lists items or shows empty state | e2e (`e2e/admin-sms-offers.spec.ts`, resilient pattern) | — |
 
 Fixtures in `crawler/sms/__fixtures__/` are **invented and masked**: no real card,
@@ -171,35 +231,36 @@ account or phone numbers, and no names.
 ## Edge Cases
 - QStash redelivers after a timeout: `eventId` unique index → duplicate (AC2)
 - The bank resends the same promo daily: `bodyHash` → one item with `seenCount` (AC3)
-- Unknown sender → `bank: null`, shown under "Needs attention"; Publish is disabled until a bank is chosen
-- The router misclassifies a transaction as an offer → the extractor marks it `not_offer`, and the owner sees it under "Needs attention" (it can be reported back to the router as a fixture)
+- Unknown sender → `bank: null`, listed on the Needs decision page as `unknown_bank` until a bank is chosen
+- The router misclassifies a transaction as an offer → the extractor marks it `not_offer`, and it appears on the Needs decision page as `not_offer` (the masked text can be copied into a router fixture)
 - Offer with only a weekday rule ("every Friday") → `applicableWeekdays` through the existing weekday parser
 - Draft merchant empty → Publish blocked by `OfferInputSchema` (merchant min 1)
 - `sourceUrl` missing for a bank in `bankOfferPages.ts` → the owner must enter one
+- An item has two reasons (unknown bank and a failed extraction): use the first in the
+  table order, so the bank is chosen first, then the next reason is computed
+- The bank resends an SMS that is already in Needs decision: `seenCount++`, no new item, no new alert
+- Slack webhook revoked → logged each run until fixed; the badge still shows the count
 
 ## Documentation Impact
 - `CLAUDE.md`: Architecture tree (`/src/app/api/ingest/sms-offer`, `/crawler/sms/`,
   `/src/app/admin/sms-offers`); Environment Variables (`QSTASH_CURRENT_SIGNING_KEY`,
-  `QSTASH_NEXT_SIGNING_KEY`, `SMS_OFFER_INGEST_URL`); a note that `enrich.yml` runs SMS extraction first
+  `QSTASH_NEXT_SIGNING_KEY`, `SMS_OFFER_INGEST_URL`, `SLACK_WEBHOOK_URL` (optional, Slack
+  incoming webhook; GitHub Actions secret for `enrich.yml`), `ADMIN_BASE_URL` (for the link
+  in the alert)); the resolve page in the admin section; a note that `enrich.yml` runs SMS extraction first
 - `README.md`: a "Bank SMS offers" section with a short flow diagram
   (iPhone → sms-router → QStash → card-max → review → publish) linking to sms-router's README
 - `specs/api/openapi.yaml`: the new endpoint
-- `.env.example`: the three new variables
+- `.env.example`: the five new variables
 
-## Open Questions (owner)
-- **OQ-1: Extraction timing.** Option A: extract in the daily `enrich.yml` run, which
-  reuses the provider pacing and needs no LLM key on Vercel. Option B: extract right away
-  in the request (Next.js `after()`), which needs an LLM key in Vercel.
-  **Recommendation: A.** Offers aren't urgent, and the job can be dispatched by hand.
-- **OQ-2: Auto-publish.** Should drafts that match a crawled offer, or have every field
-  filled, publish without review? **Recommendation: no for now.** Review everything for a
-  month, then decide using the `published` vs `dismissed` counts.
-- **OQ-3: Targeted offers.** Some SMS offers are only for the owner's cards ("for
-  selected cardholders"). Publishing them shows them to everyone on the public site.
-  **Recommendation:** the owner decides per item (Publish vs Dismiss). A real
-  owner-only visibility flag would be a later spec.
-- **OQ-4: Bank offer pages for `sourceUrl`.** Use each scraper's listing URL as the
-  default. **Recommendation: yes**; `bankOfferPages.ts` reuses the URLs in the scrapers.
+## Owner Decisions (2026-12-19: "agree with all recommendations")
+- **OQ-1 → A**: extraction runs in the daily `enrich.yml` run (and on manual dispatch); no LLM key on Vercel.
+- **OQ-2 → No auto-publish** for now. Review everything for a month, then decide using the
+  `published` vs `dismissed` counts.
+- **OQ-3 → Decide per item** (Publish vs Dismiss). Owner-only visibility would be a later spec.
+- **OQ-4 → Default `sourceUrl`** is the bank's listing URL from the scrapers (`bankOfferPages.ts`); editable before publishing.
+- **New**: a dedicated **Needs decision** page and a **Slack alert** when SMS offers need a decision (added to scope above).
+- Offer SMS samples for the extraction fixtures will come from the owner later (same
+  samples as sms-router OQ-2). Until then, use invented fixtures only.
 
 ## Notes
 - Deploy this before sms-router Stage A, or offer events will retry and end up in the QStash DLQ.
