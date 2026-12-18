@@ -389,7 +389,7 @@ export function checkBaseline(
 // ── Vector score cut-off sweep (spec 087 AC16 tuning) ────────────────────────
 
 /** Atlas `vectorSearchScore` cut-offs tried by `--sweep` (cosine = 2 × score − 1). */
-export const DEFAULT_SWEEP_CUTOFFS: readonly number[] = [0.7, 0.72, 0.74, 0.75, 0.76, 0.78, 0.8, 0.82, 0.84];
+export const DEFAULT_SWEEP_CUTOFFS: readonly number[] = [0.7, 0.75, 0.76, 0.77, 0.78, 0.79, 0.8, 0.82, 0.84];
 
 export interface CutoffResult {
   /** Atlas-scale minimum score. */

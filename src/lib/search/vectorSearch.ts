@@ -46,7 +46,7 @@ export const MAX_NUM_CANDIDATES = 10_000;
  * (1 + cos) / 2, so 0.75 ≙ cosine 0.5. Provisional starting value — the
  * eval run with `GEMINI_API_KEY` (§6) must confirm or retune it; see §4.
  */
-export const MIN_VECTOR_SCORE = 0.75;
+export const MIN_VECTOR_SCORE = 0.78;
 
 export interface VectorSearchOptions {
   queryVector: number[];
