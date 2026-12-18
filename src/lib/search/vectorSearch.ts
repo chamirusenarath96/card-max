@@ -43,8 +43,10 @@ export const VECTOR_CANDIDATE_MULTIPLIER = 10;
 export const MAX_NUM_CANDIDATES = 10_000;
 /**
  * Minimum `vectorSearchScore` kept (AC16). For `cosine` Atlas reports
- * (1 + cos) / 2, so 0.75 ≙ cosine 0.5. Provisional starting value — the
- * eval run with `GEMINI_API_KEY` (§6) must confirm or retune it; see §4.
+ * (1 + cos) / 2, so 0.78 ≙ cosine 0.56. Tuned on the eval set (spec 087 §4,
+ * `npm run eval:search -- --from-db --sweep`): it gives the best hybrid
+ * recall@5 / MRR@10; at 0.75 every one of the top 50 hits passed, so the
+ * cut-off filtered nothing.
  */
 export const MIN_VECTOR_SCORE = 0.78;
 

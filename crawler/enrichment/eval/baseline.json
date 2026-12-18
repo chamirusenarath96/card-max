@@ -1,7 +1,15 @@
 {
-  "recordedAt": "2026-12-14",
-  "source": "Stage 0 run: live snapshot of 1,174 offers from GET /api/offers, no GEMINI_API_KEY (keyword only)",
+  "recordedAt": "2026-12-18",
+  "source": "MongoDB: 1051 active offers, 1051 with current-profile vectors",
   "queries": 29,
-  "recallAt5": { "keyword": 0.316, "vector": null, "hybrid": null },
-  "mrrAt10": { "keyword": null, "vector": null, "hybrid": null }
+  "recallAt5": {
+    "keyword": 0.328,
+    "vector": 0.684,
+    "hybrid": 0.534
+  },
+  "mrrAt10": {
+    "keyword": 0.33,
+    "vector": 0.585,
+    "hybrid": 0.531
+  }
 }

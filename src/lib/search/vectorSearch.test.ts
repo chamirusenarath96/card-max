@@ -96,6 +96,8 @@ describe("buildVectorSearchPipeline", () => {
     const p = buildVectorSearchPipeline({ queryVector: VECTOR, limit: 6, now: NOW });
     expect(stage(p, "$addFields")).toEqual({ vectorScore: { $meta: "vectorSearchScore" } });
     expect(p).toContainEqual({ $match: { vectorScore: { $gte: MIN_VECTOR_SCORE } } });
+    // Tuned on the eval set (spec 087 §4): best hybrid recall@5 / MRR@10.
+    expect(MIN_VECTOR_SCORE).toBe(0.78);
     const custom = buildVectorSearchPipeline({ queryVector: VECTOR, limit: 6, now: NOW, minScore: 0.9 });
     expect(custom).toContainEqual({ $match: { vectorScore: { $gte: 0.9 } } });
   });

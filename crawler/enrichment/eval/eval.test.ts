@@ -356,7 +356,10 @@ describe("baseline gate (AC18)", () => {
 
   it("the checked-in baseline.json is valid", () => {
     const b = loadBaseline(baselineFile);
-    expect(b.recallAt5.keyword).toBeCloseTo(0.316);
+    expect(b.recallAt5.keyword).toBeCloseTo(0.328);
+    // The recorded hybrid baseline arms the AC18 gate and meets AC6 (hybrid ≥ keyword).
+    expect(b.recallAt5.hybrid).not.toBeNull();
+    expect(b.recallAt5.hybrid as number).toBeGreaterThanOrEqual(b.recallAt5.keyword as number);
     expect(() => loadBaseline({ recordedAt: "x" })).toThrow();
   });
 
