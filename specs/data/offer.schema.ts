@@ -191,7 +191,8 @@ export type ScrapedOffer = z.infer<typeof ScrapedOfferSchema>;
  *   q                         – full-text search on title, description, merchant
  *   page / limit              – pagination
  */
-export const SortSchema = z.enum(["latest", "expiringSoon"]);
+/** Sort values. `discountDesc` = highest `discountPercentage` first (spec 097). */
+export const SortSchema = z.enum(["latest", "expiringSoon", "discountDesc"]);
 
 /**
  * Normalises a query-param value so the schema accepts both a single string

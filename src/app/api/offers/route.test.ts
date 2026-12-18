@@ -372,6 +372,62 @@ describe("GET /api/offers", () => {
     expect(mockSort).toHaveBeenCalledWith({ validUntil: 1, _id: 1 });
   });
 
+  // ── Sort: discountDesc (spec 097) ───────────────────────────────────
+
+  it("097 AC2 — sort=discountDesc sorts by discountPercentage desc, then createdAt desc", async () => {
+    const res = await GET(makeRequest({ sort: "discountDesc" }));
+    expect(res.status).toBe(200);
+    expect(mockSort).toHaveBeenCalledWith({ discountPercentage: -1, createdAt: -1, _id: -1 });
+    // discountPercentage is first so missing values sort last (AC3)
+    const sortArg = (mockSort.mock.calls as unknown[][])[0]![0] as Record<string, number>;
+    expect(Object.keys(sortArg)).toEqual(["discountPercentage", "createdAt", "_id"]);
+  });
+
+  it("097 AC2 — sort=discountDesc adds no extra filter (unlike expiringSoon)", async () => {
+    await GET(makeRequest({ sort: "discountDesc" }));
+    const filterArg = lastFindFilter();
+    expect(filterArg).toEqual({ isExpired: false });
+  });
+
+  it("097 AC4 — combines bank filter with the discount sort", async () => {
+    const res = await GET(makeRequest({ sort: "discountDesc", bank: "hnb" }));
+    expect(res.status).toBe(200);
+    expect(lastFindFilter()).toMatchObject({ bank: "hnb", isExpired: false });
+    expect(mockSort).toHaveBeenCalledWith({ discountPercentage: -1, createdAt: -1, _id: -1 });
+  });
+
+  it("097 AC4 — combines category and offerType filters with the discount sort", async () => {
+    await GET(makeRequest({ sort: "discountDesc", category: "dining", offerType: "percentage" }));
+    expect(lastFindFilter()).toMatchObject({ category: "dining", offerType: "percentage" });
+    expect(mockSort).toHaveBeenCalledWith({ discountPercentage: -1, createdAt: -1, _id: -1 });
+  });
+
+  it("097 AC4 — with q, search score ranks first and the discount sort breaks ties", async () => {
+    mockAggregate
+      .mockResolvedValueOnce([makeOffer()])
+      .mockResolvedValueOnce([{ total: 1 }]);
+
+    await GET(makeRequest({ q: "pizza", sort: "discountDesc", bank: "hnb" }));
+
+    const pipeline = mockAggregate.mock.calls[0]![0] as Array<Record<string, unknown>>;
+    const match = pipeline.find((st) => "$match" in st)?.["$match"] as Record<string, unknown>;
+    expect(match.bank).toBe("hnb");
+    const sortStage = pipeline.find((st) => "$sort" in st)?.["$sort"] as Record<string, unknown>;
+    expect(Object.keys(sortStage)).toEqual(["score", "discountPercentage", "createdAt", "_id"]);
+    expect(sortStage).toEqual({
+      score: { $meta: "searchScore" },
+      discountPercentage: -1,
+      createdAt: -1,
+      _id: -1,
+    });
+  });
+
+  it("097 AC7 — sort=invalidValue still returns 400", async () => {
+    const res = await GET(makeRequest({ sort: "invalidValue" }));
+    expect(res.status).toBe(400);
+    expect(mockFind).not.toHaveBeenCalled();
+  });
+
   it("filters validUntil within 3 days when sort=expiringSoon", async () => {
     await GET(makeRequest({ sort: "expiringSoon" }));
     const filterArg = lastFindFilter();

@@ -417,4 +417,51 @@ describe("FilterDrawer", () => {
 
     expect(mockNavigate).toHaveBeenCalledWith(expect.stringContaining("bank=commercial_bank"));
   });
+
+  // ── Spec 097: Highest Discount sort ──────────────────────────────────────
+
+  it("097 AC5 — renders a sort-discountDesc button labelled 'Highest Discount'", async () => {
+    render(<FilterDrawer />);
+    fireEvent.click(screen.getByTestId("filter-drawer-trigger"));
+    const btn = await screen.findByTestId("sort-discountDesc");
+    expect(btn).toHaveTextContent("Highest Discount");
+    // Existing sort options are still there
+    expect(screen.getByTestId("sort-latest")).toBeInTheDocument();
+    expect(screen.getByTestId("sort-expiringSoon")).toBeInTheDocument();
+  });
+
+  it("097 AC5 — selecting Highest Discount then Apply pushes sort=discountDesc", async () => {
+    render(<FilterDrawer />);
+    fireEvent.click(screen.getByTestId("filter-drawer-trigger"));
+    fireEvent.click(await screen.findByTestId("sort-discountDesc"));
+    fireEvent.click(screen.getByTestId("apply-filters"));
+    const url = mockNavigate.mock.calls[0]![0] as string;
+    expect(new URLSearchParams(url.split("?")[1]).get("sort")).toBe("discountDesc");
+  });
+
+  it("097 AC6 — activeSort='discountDesc' preselects the button and counts as an active filter", async () => {
+    render(<FilterDrawer activeSort="discountDesc" />);
+    const trigger = screen.getByTestId("filter-drawer-trigger");
+    expect(trigger.textContent).toContain("1");
+    expect(trigger).toHaveAttribute("aria-label", "Open filters, 1 active");
+    fireEvent.click(trigger);
+    const selected = await screen.findByTestId("sort-discountDesc");
+    const latest = screen.getByTestId("sort-latest");
+    expect(selected).toHaveAttribute("aria-pressed", "true");
+    expect(latest).toHaveAttribute("aria-pressed", "false");
+    // Selected uses the "default" button variant, unselected "outline"
+    expect(selected.className).not.toBe(latest.className);
+    expect(selected.className).toContain("bg-primary");
+    expect(latest.className).not.toContain("bg-primary");
+  });
+
+  it("097 — switching back to Latest after Highest Discount removes sort from the URL", async () => {
+    mockSearchParams.params = new URLSearchParams("sort=discountDesc");
+    render(<FilterDrawer activeSort="discountDesc" />);
+    fireEvent.click(screen.getByTestId("filter-drawer-trigger"));
+    fireEvent.click(await screen.findByTestId("sort-latest"));
+    fireEvent.click(screen.getByTestId("apply-filters"));
+    const url = mockNavigate.mock.calls[0]![0] as string;
+    expect(url).not.toContain("sort=");
+  });
 });
