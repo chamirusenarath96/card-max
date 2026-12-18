@@ -3,7 +3,7 @@
  * Spec: specs/features/084-applicable-dates-strict-date-policy.md (AC2, AC4)
  */
 import { describe, it, expect, afterEach } from "vitest";
-import { parseDateRange } from "./parseDateRange";
+import { parseDateRange, parseDaySegments } from "./parseDateRange";
 
 const NOW = new Date(Date.UTC(2026, 9, 15)); // 15 Oct 2026
 const d = (y: number, m: number, day: number) => new Date(Date.UTC(y, m - 1, day));
@@ -117,5 +117,75 @@ describe("parseDateRange", () => {
     const utc = parseDateRange("valid from 1st October 2026 to 31st October 2026", { now: NOW });
     expect(colombo).toEqual(utc);
     expect(colombo.validFrom?.toISOString()).toBe("2026-10-01T00:00:00.000Z");
+  });
+});
+
+// Spec 101 AC8/AC10 — split day ranges / day lists sharing one month.
+describe("parseDateRange — split day ranges (spec 101)", () => {
+  it("'Valid till 3 to 6 and 28 to 31 December' → 3 Dec – 31 Dec (AC8)", () => {
+    expect(iso(parseDateRange("Valid till 3 to 6 and 28 to 31 December", { now: NOW }))).toEqual({
+      validFrom: "2026-12-03",
+      validUntil: "2026-12-31",
+    });
+  });
+
+  it("ordinal suffixes: 'Valid till 3rd to 6th and 28th to 31st December' (AC8)", () => {
+    expect(iso(parseDateRange("Valid till 3rd to 6th and 28th to 31st December", { now: NOW }))).toEqual({
+      validFrom: "2026-12-03",
+      validUntil: "2026-12-31",
+    });
+  });
+
+  it("day list with explicit year: 'on 5th, 12th and 19th December 2027' (AC8)", () => {
+    expect(iso(parseDateRange("on 5th, 12th and 19th December 2027", { now: NOW }))).toEqual({
+      validFrom: "2027-12-05",
+      validUntil: "2027-12-19",
+    });
+  });
+
+  it("missing year rolls over when the month is long past: '3 & 4 January' → next year (AC8)", () => {
+    expect(iso(parseDateRange("3 & 4 January", { now: NOW }))).toEqual({
+      validFrom: "2027-01-03",
+      validUntil: "2027-01-04",
+    });
+  });
+
+  it("clamps an impossible end day to the month's last day", () => {
+    expect(iso(parseDateRange("5 to 6 and 28 to 31 November 2026", { now: NOW }))).toEqual({
+      validFrom: "2026-11-05",
+      validUntil: "2026-11-30",
+    });
+  });
+
+  it("does not read a percentage or an amount as a day", () => {
+    expect(parseDaySegments("Up to 45% and 20% off in December", { now: NOW })).toBeUndefined();
+    expect(parseDaySegments("Rs. 1,000 and 2,000 off December bills", { now: NOW })).toBeUndefined();
+  });
+});
+
+describe("parseDaySegments (spec 101)", () => {
+  it("expands split ranges into the exact sorted days (AC9)", () => {
+    expect(parseDaySegments("Valid from 3 to 6 and 28 to 31 December", { now: NOW })).toEqual([
+      "2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06",
+      "2026-12-28", "2026-12-29", "2026-12-30", "2026-12-31",
+    ]);
+  });
+
+  it("handles en-dashes and day lists", () => {
+    expect(parseDaySegments("1–2, 9 & 16 November 2026", { now: NOW })).toEqual([
+      "2026-11-01", "2026-11-02", "2026-11-09", "2026-11-16",
+    ]);
+  });
+
+  it("skips impossible days instead of failing the whole range", () => {
+    expect(parseDaySegments("5 to 6 and 28 to 31 November 2026", { now: NOW })).toEqual([
+      "2026-11-05", "2026-11-06", "2026-11-28", "2026-11-29", "2026-11-30",
+    ]);
+  });
+
+  it("a single plain range or a full date range is not a split range (AC10)", () => {
+    expect(parseDaySegments("1st – 31st October 2026", { now: NOW })).toBeUndefined();
+    expect(parseDaySegments("Valid from 15 November to 31 December 2026", { now: NOW })).toBeUndefined();
+    expect(parseDaySegments(undefined, { now: NOW })).toBeUndefined();
   });
 });

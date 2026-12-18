@@ -1,6 +1,7 @@
 /**
  * American Express NTB (americanexpress.lk) offer scraper
  * Spec: specs/features/010-amex-offers.md
+ *       specs/features/101-ntb-amex-offer-detail-pages.md (full text from detail pages)
  *
  * The americanexpress.lk site is server-side rendered — plain HTTP works.
  * Offers are organised by category pages under /en/offers/<category>.
@@ -9,11 +10,17 @@
  *   1. Fetch each known category listing page
  *   2. Parse offer blocks: merchant (.alloffer-heading), discount (.value-limit span),
  *      validity text, and detail URL (<a> wrapping the card)
- *   3. On any error: log warning and return [] — never crash the crawl
+ *   3. Fetch each card's detail page once for the full offer text (spec 101);
+ *      a failed detail page falls back to the card's own text
+ *   4. On any error: log warning and return [] — never crash the crawl
  */
 import { ScrapedOfferSchema, type ScrapedOffer } from "../../specs/data/offer.schema";
 import { parseDiscount } from "../utils/parseDiscount";
 import { fetchHtmlSessioned, sleep } from "../utils/http";
+import { fetchDetailPages } from "../utils/detailPages";
+import { innerHtmlOfDiv } from "../utils/htmlBlock";
+import { htmlToStructuredText } from "../utils/htmlText";
+import { truncateDescription } from "../utils/truncate";
 
 const BASE_URL = "https://www.americanexpress.lk";
 
@@ -46,6 +53,7 @@ export async function scrape(): Promise<ScrapedOffer[]> {
   const allOffers: ScrapedOffer[] = [];
   const seen = new Set<string>(); // deduplicate by sourceUrl
   const cookieJar = new Map<string, string>();
+  const pending: Array<{ card: OfferCard; sourceUrl: string; defaultCategory: ScrapedOffer["category"] }> = [];
 
   try {
     for (const { url: categoryUrl, category: defaultCategory } of CATEGORY_URLS) {
@@ -65,38 +73,53 @@ export async function scrape(): Promise<ScrapedOffer[]> {
           const sourceUrl = card.detailUrl || categoryUrl;
           if (seen.has(sourceUrl)) continue;
           seen.add(sourceUrl);
-
-          const discount = parseDiscount(card.discountText || undefined);
-          const { validFrom, validUntil } = extractDates(card.validityText);
-          const category = detectCategory(card.merchant, card.discountText) ?? defaultCategory;
-
-          const raw: Partial<ScrapedOffer> = {
-            bank: "amex_ntb",
-            bankDisplayName: "American Express (NTB)",
-            title: card.merchant.substring(0, 300),
-            merchant: card.merchant.substring(0, 200),
-            // AmEx category pages use generic stock photos (not merchant logos).
-            // OfferImage.tsx falls back to Clearbit for proper brand logos.
-            description: card.conditionsText
-              ? card.conditionsText.substring(0, 2000) // OfferSchema.description max — defensive truncation
-              : undefined,
-            ...discount,
-            category,
-            validFrom,
-            validUntil,
-            sourceUrl,
-            scrapedAt: new Date(),
-          };
-
-          const result = ScrapedOfferSchema.safeParse(raw);
-          if (result.success) {
-            allOffers.push(result.data);
-          } else {
-            console.warn("[amex] Offer failed validation:", result.error.flatten());
-          }
+          pending.push({ card, sourceUrl, defaultCategory });
         }
       } catch (err) {
         console.warn(`[amex] Failed to fetch ${categoryUrl}:`, (err as Error).message);
+      }
+    }
+
+    // Spec 101 AC5/AC6: the full offer text lives on each card's detail page
+    // (fetched once per URL, directly — this scraper never uses a proxy).
+    const details = await fetchDetailPages(
+      pending.map((p) => p.card.detailUrl).filter(Boolean),
+      (url) => fetchHtmlSessioned(url, cookieJar, BASE_URL, 0),
+      { label: "amex", isValid: (html) => !isBlockPage(html) && !isErrorPage(html) },
+    );
+
+    for (const { card, sourceUrl, defaultCategory } of pending) {
+      const discount = parseDiscount(card.discountText || undefined);
+      const { validFrom, validUntil } = extractDates(card.validityText);
+      const category = detectCategory(card.merchant, card.discountText) ?? defaultCategory;
+      const detailHtml = card.detailUrl ? details.get(card.detailUrl) : undefined;
+      const detailText = detailHtml ? extractDetailDescription(detailHtml) : "";
+
+      const raw: Partial<ScrapedOffer> = {
+        bank: "amex_ntb",
+        bankDisplayName: "American Express (NTB)",
+        title: card.merchant.substring(0, 300),
+        merchant: card.merchant.substring(0, 200),
+        // AmEx category pages use generic stock photos (not merchant logos).
+        // OfferImage.tsx falls back to Clearbit for proper brand logos.
+        description:
+          detailText ||
+          (card.conditionsText
+            ? truncateDescription(card.conditionsText) // OfferSchema.description max
+            : undefined),
+        ...discount,
+        category,
+        validFrom,
+        validUntil,
+        sourceUrl,
+        scrapedAt: new Date(),
+      };
+
+      const result = ScrapedOfferSchema.safeParse(raw);
+      if (result.success) {
+        allOffers.push(result.data);
+      } else {
+        console.warn("[amex] Offer failed validation:", result.error.flatten());
       }
     }
   } catch (err) {
@@ -186,10 +209,25 @@ function extractConditionsText(block: string, merchant: string, validityText: st
   if (text.startsWith(merchant)) {
     text = text.substring(merchant.length).trim();
   }
+  // The listing renders a bare "..." placeholder where the offer text would go — not conditions.
+  text = text.replace(/^(?:\.{3}|…)\s*/, "").trim();
   if (!text) return "";
 
   const withoutValidity = validityText ? text.replace(validityText, "").trim() : text;
   return withoutValidity ? text : "";
+}
+
+/**
+ * Full offer text from a detail page's "OFFER DETAILS" tab
+ * (`#nav-home .offerdetail-text`) — spec 101 AC5. The "TERMS & CONDITIONS"
+ * tab (`#nav-profile`) is general boilerplate and deliberately ignored.
+ * Returns "" when the tab or text block is missing or empty.
+ */
+export function extractDetailDescription(html: string): string {
+  const tab = html.search(/<div\b[^>]*\bid=["']nav-home["']/i);
+  if (tab < 0) return "";
+  const block = innerHtmlOfDiv(html, /<div\b[^>]*class=["'][^"']*\bofferdetail-text\b[^"']*["'][^>]*>/i, tab);
+  return block ? truncateDescription(htmlToStructuredText(block)) : "";
 }
 
 // ── Data extraction helpers ──────────────────────────────────────────────────

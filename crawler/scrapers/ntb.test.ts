@@ -365,7 +365,7 @@ describe("ntb scraper", () => {
       ${card({ href: CARD_URL_2, merchant: "Pizza Hut", offer: "20% off with Mastercard Credit Cards", tag: "Dining" })}
     </body></html>`;
 
-    it("parses promo-box cards from the listing into offers without fetching detail pages (AC1)", async () => {
+    it("parses promo-box cards from the listing into offers (AC1; detail pages unavailable → card text, spec 101 AC2)", async () => {
       vi.mocked(fetchHtmlSessioned).mockResolvedValueOnce(CARD_LISTING_HTML);
 
       const offers = await scrape();
@@ -375,14 +375,16 @@ describe("ntb scraper", () => {
         bank: "nations_trust_bank",
         merchant: "Aavya Cove Villas",
         title: "30% off with Mastercard Credit & Debit Cards",
-        description: "30% off with Mastercard Credit & Debit Cards",
+        description: "30% off with Mastercard Credit & Debit Cards\n\nValid till 31 October 2026",
         sourceUrl: CARD_URL_1,
         merchantLogoUrl: "https://assets.nationstrust.com/2875/Avya-Cove@2x-100.jpg",
         offerType: "percentage",
         discountPercentage: 30,
       });
       expect(offers[0]!.validUntil).toEqual(new Date(2026, 9, 31));
-      expect(fetchHtmlSessioned).toHaveBeenCalledTimes(1);
+      expect(offers[1]!.description).toBe("20% off with Mastercard Credit Cards");
+      // Listing + one detail-page attempt per card (spec 101).
+      expect(fetchHtmlSessioned).toHaveBeenCalledTimes(3);
       expect(PlaywrightCrawler).not.toHaveBeenCalled();
     });
 
@@ -440,6 +442,128 @@ describe("ntb scraper", () => {
   });
 
   // â”€â”€ Crawlee fallback path â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  // Spec 101 — full offer text from each card's detail page.
+  describe("detail pages (spec 101)", () => {
+    const RAJA_URL = "https://www.nationstrust.com/promotions/up-to-45-savings";
+    const OTHER_URL = "https://www.nationstrust.com/promotions/20-off-with-mastercard-credit-cards-47";
+
+    function promoCard(href: string, merchant: string, offer: string, tag: string, validity?: string) {
+      return `
+        <div class="col-lg-3 col-md-6 col-sm-12 grid-item jewellery">
+          <div class="promo-box">
+            <div class="promo-image">
+              <img src="https://assets.nationstrust.com/4007/raja.jpg" alt="${offer}">
+              <div class="tag">${tag}</div>
+            </div>
+            <div class="info"><h6>${merchant}</h6><h5>${offer}</h5></div>
+            <div class="promo-footer">
+              ${validity ? `<small>${validity}</small>` : ""}
+              <a href="${href}" class="btn btn-theme-outline with-left-arrow-icon">Learn More</a>
+            </div>
+          </div>
+        </div>`;
+    }
+
+    // Trimmed from the live Raja Jewellers page (2026-12-15).
+    const RAJA_DETAIL_HTML = `<html><body>
+      <div class="location"><span>Raja Jewellers</span><div class="tag">Jewellery</div></div>
+      <h1>Up to 45% Savings</h1>
+      <div class="eligibility-info">
+        <div class="description-block">
+          <p>Up to 45% savings with American Express and Mastercard Credit Cards<br>&nbsp;</p><p>Up to 45% discount on Diamond jewellery</p><p>Up to 35% discount on color stone / workwear jewellery</p><p>Offer is not valid on discounted items, gold coins, gold bars and gold biscuits</p><p>Showrooms: Colombo, Negombo, Kandy, Kiribathgoda</p><p>Valid from 3 to 6 and 28 to 31 December</p>
+        </div>
+      </div>
+      <section class="other-promo-section"><h3>Other promos you may check</h3></section>
+    </body></html>`;
+
+    const LISTING = `<html><body>
+      ${promoCard(RAJA_URL, "Raja Jewellers", "Up to 45% Savings", "Jewellery", "Valid till 3 to 6 and 28 to 31 December")}
+      ${promoCard(OTHER_URL, "Pizza Hut", "20% off with Mastercard Credit Cards", "Dining", "Valid till 31 December 2026")}
+    </body></html>`;
+
+    function routeFetch(routes: Record<string, string | Error>) {
+      vi.mocked(fetchHtmlSessioned).mockImplementation(async (url: string) => {
+        const r = routes[url];
+        if (r === undefined) throw new Error(`HTTP 404 fetching ${url}`);
+        if (r instanceof Error) throw r;
+        return r;
+      });
+    }
+
+    afterEach(() => {
+      vi.mocked(fetchHtmlSessioned).mockReset();
+      vi.mocked(getConfiguredProviders).mockReturnValue([]);
+      vi.mocked(orderedProvidersForBank).mockReturnValue([]);
+    });
+
+    it("uses the detail page's .description-block as the description; title stays the card headline (AC1)", async () => {
+      routeFetch({
+        "https://www.nationstrust.com/promotions/what-s-new": LISTING,
+        [RAJA_URL]: RAJA_DETAIL_HTML,
+        [OTHER_URL]: `<html><div class="description-block"><p>20% off on all pizzas</p></div></html>`,
+      });
+
+      const offers = await scrape();
+
+      expect(offers).toHaveLength(2);
+      expect(offers[0]).toMatchObject({
+        merchant: "Raja Jewellers",
+        title: "Up to 45% Savings",
+        sourceUrl: RAJA_URL,
+        merchantLogoUrl: "https://assets.nationstrust.com/4007/raja.jpg",
+      });
+      expect(offers[0]!.description).toBe(
+        [
+          "Up to 45% savings with American Express and Mastercard Credit Cards",
+          "Up to 45% discount on Diamond jewellery",
+          "Up to 35% discount on color stone / workwear jewellery",
+          "Offer is not valid on discounted items, gold coins, gold bars and gold biscuits",
+          "Showrooms: Colombo, Negombo, Kandy, Kiribathgoda",
+          "Valid from 3 to 6 and 28 to 31 December",
+        ].join("\n\n"),
+      );
+      expect(offers[0]!.description).not.toContain("Other promos");
+      expect(offers[1]!.description).toBe("20% off on all pizzas");
+    });
+
+    it("falls back to the card headline + validity when a detail page throws, is blocked, or has no description block (AC2)", async () => {
+      for (const detail of [new Error("HTTP 500"), BLOCK_HTML, "<html><body><h1>No block</h1></body></html>"]) {
+        routeFetch({ "https://www.nationstrust.com/promotions/what-s-new": LISTING, [RAJA_URL]: detail });
+
+        const offers = await scrape();
+
+        expect(offers[0]!.description).toBe("Up to 45% Savings\n\nValid till 3 to 6 and 28 to 31 December");
+        expect(offers).toHaveLength(2);
+      }
+    });
+
+    it("never fetches detail pages through a proxy; skips them when the listing needed one (AC3)", async () => {
+      const proxyFetchHtml = vi.fn().mockResolvedValue(LISTING);
+      vi.mocked(getConfiguredProviders).mockReturnValue([{ name: "brightdata-unlocker", fetchHtml: proxyFetchHtml }]);
+      vi.mocked(orderedProvidersForBank).mockReturnValue([{ name: "brightdata-unlocker", fetchHtml: proxyFetchHtml }]);
+      vi.mocked(fetchHtmlSessioned).mockRejectedValue(new Error("HTTP 403"));
+
+      const offers = await scrape();
+
+      expect(offers).toHaveLength(2);
+      expect(proxyFetchHtml).toHaveBeenCalledTimes(1);
+      expect(fetchHtmlSessioned).toHaveBeenCalledTimes(1); // the listing only
+      expect(offers[0]!.description).toBe("Up to 45% Savings\n\nValid till 3 to 6 and 28 to 31 December");
+    });
+
+    it("maps the Jewellery tag to shopping, and detects jewellery from text for an uninformative tag (AC4)", async () => {
+      const listing = `<html><body>
+        ${promoCard(RAJA_URL, "Raja Jewellers", "Up to 45% Savings", "Jewellery")}
+        ${promoCard(OTHER_URL, "Swarnamahal Jewellers", "Up to 30% Savings", "Regional Offers")}
+      </body></html>`;
+      routeFetch({ "https://www.nationstrust.com/promotions/what-s-new": listing });
+
+      const offers = await scrape();
+
+      expect(offers.map((o) => o.category)).toEqual(["shopping", "shopping"]);
+    });
+  });
 
   describe("Crawlee fallback path", () => {
     beforeEach(() => {

@@ -347,3 +347,117 @@ describe("amex scraper (HTTP)", () => {
     expect(offers[0]!.category).toBe("shopping");
   });
 });
+
+// ── Spec 101: full offer text from each card's detail page ──────────────────
+
+describe("amex scraper — detail pages (spec 101)", () => {
+  const RAJA_URL = "https://www.americanexpress.lk/en/offers/installment-offers/raja-jewellers";
+  const INSTALLMENT_URL = "https://www.americanexpress.lk/en/offers/installment-offers";
+  const SPECIAL_URL = "https://www.americanexpress.lk/en/offers/special-offers";
+
+  // Listing card as rendered on 2026-12-15: the card text is just "...".
+  const RAJA_CARD_HTML = `<html><body>
+    <div class="col-sm-6 col-md-4 col-lg-2 alloffer-box">
+      <a href="${RAJA_URL}" class="alloffer-box-inner">
+        <div class="alloffer-image"><img src="https://www.americanexpress.lk/images/raja.jpg" />
+          <div class="value-limit"><span>Up to 45% Savings</span></div>
+        </div>
+        <div class="alloffer-text">
+          <div class="alloffer-heading">Raja Jewellers</div>
+          <div class="offer-location"></div>
+          ...
+          <div>Valid till 31st December 2026</div>
+        </div>
+      </a>
+    </div>
+  </body></html>`;
+
+  // Trimmed from the live detail page (2026-12-15), including the nested .ewa-rteLine divs.
+  const RAJA_DETAIL_HTML = `<html><body>
+    <div class="amex-tabs"><div class="tab-content" id="nav-tabContent">
+      <div class="tab-pane fade show active" id="nav-home" role="tabpanel">
+        <div class="row">
+          <div class="col-md-4 offerdetail-img"><img src="https://www.americanexpress.lk/images/raja.jpg" /></div>
+          <div class="col-md-6 offerdetail-text">
+            <p>Enjoy up to 45% savings with Nations Trust Bank American Express Credit Cards</p>
+<div class="ewa-rteLine">Up to 35% discount on color stone /workwear jewellery</div>
+<div class="ewa-rteLine"> </div>
+<div class="ewa-rteLine">Up to 45% discount on Diamond jewellery</div>
+<div class="ewa-rteLine">
+<div class="ewa-rteLine"> </div>
+<div class="ewa-rteLine">Offer is not valid on discounted items and gold coins, gold bars and gold biscuits</div>
+<div class="ewa-rteLine">Showrooms: Colombo, Negombo, Kandy, Kiribathgoda</div>
+</div>
+<p><span>Valid till 3rd to 6th and 28th to 31st December</span></p>
+          </div>
+        </div>
+      </div>
+      <div class="tab-pane fade" id="nav-profile" role="tabpanel">
+        <div class="row"><div class="col-md-12 offerdetail-text">
+          <div class="ewa-rteLine"><strong>General Terms &amp; Conditions</strong></div>
+          <ol><li>Nations Trust Bank PLC reserve the right to withdraw this promotion.</li></ol>
+        </div></div>
+      </div>
+    </div></div>
+  </body></html>`;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(fetchHtmlSessioned).mockReset();
+  });
+
+  function routeFetch(routes: Record<string, string | Error>) {
+    vi.mocked(fetchHtmlSessioned).mockImplementation(async (url: string) => {
+      const r = routes[url];
+      if (r === undefined) return EMPTY_HTML;
+      if (r instanceof Error) throw r;
+      return r;
+    });
+  }
+
+  it("uses the OFFER DETAILS tab as the description, without the T&Cs tab (AC5, AC6)", async () => {
+    routeFetch({ [INSTALLMENT_URL]: RAJA_CARD_HTML, [RAJA_URL]: RAJA_DETAIL_HTML });
+
+    const offers = await scrape();
+
+    expect(offers).toHaveLength(1);
+    expect(offers[0]).toMatchObject({ merchant: "Raja Jewellers", sourceUrl: RAJA_URL, category: "installments" });
+    const description = offers[0]!.description!;
+    expect(description.startsWith("Enjoy up to 45% savings with Nations Trust Bank American Express Credit Cards")).toBe(true);
+    expect(description).toContain("Up to 45% discount on Diamond jewellery");
+    expect(description).toContain("Offer is not valid on discounted items and gold coins, gold bars and gold biscuits");
+    expect(description).toContain("Showrooms: Colombo, Negombo, Kandy, Kiribathgoda");
+    expect(description).toContain("Valid till 3rd to 6th and 28th to 31st December");
+    expect(description).not.toContain("General Terms");
+    expect(offers[0]!.validUntil).toEqual(new Date(2026, 11, 31));
+  });
+
+  it("fetches a detail URL once even when the card is on several category pages (AC6)", async () => {
+    routeFetch({ [INSTALLMENT_URL]: RAJA_CARD_HTML, [SPECIAL_URL]: RAJA_CARD_HTML, [RAJA_URL]: RAJA_DETAIL_HTML });
+
+    const offers = await scrape();
+
+    expect(offers).toHaveLength(1);
+    const detailCalls = vi.mocked(fetchHtmlSessioned).mock.calls.filter(([url]) => url === RAJA_URL);
+    expect(detailCalls).toHaveLength(1);
+  });
+
+  it("falls back to the card text when the detail page fails; a bare '...' is not used as conditions (AC5)", async () => {
+    routeFetch({ [INSTALLMENT_URL]: RAJA_CARD_HTML, [RAJA_URL]: new Error("HTTP 500") });
+
+    const offers = await scrape();
+
+    expect(offers).toHaveLength(1);
+    // Only the validity sentence remains once "..." is dropped → no extra conditions → no description.
+    expect(offers[0]!.description).toBeUndefined();
+  });
+
+  it("falls back when the detail page is the AmEx error page", async () => {
+    routeFetch({ [INSTALLMENT_URL]: RAJA_CARD_HTML, [RAJA_URL]: ERROR_HTML });
+
+    const offers = await scrape();
+
+    expect(offers).toHaveLength(1);
+    expect(offers[0]!.description).toBeUndefined();
+  });
+});
