@@ -1,6 +1,7 @@
 /**
  * People's Bank scraper — unit tests
- * Spec: specs/features/011-new-banks.md, specs/features/096-peoples-bank-fetch-timeouts.md
+ * Spec: specs/features/011-new-banks.md, specs/features/096-peoples-bank-fetch-timeouts.md,
+ *       specs/features/102-peoples-bank-waf-block-and-junk.md
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -9,8 +10,21 @@ vi.mock("../utils/http", async (importOriginal) => {
   return { ...actual, fetchHtml: vi.fn(), sleep: vi.fn() };
 });
 
-import { scrape, stripUiChrome, isRetryableError, describeError, DEFAULT_LIMITS } from "./peoples_bank";
+vi.mock("../utils/proxyFetch", () => ({ fetchHtmlWithProxyFallback: vi.fn() }));
+
+import {
+  scrape,
+  stripUiChrome,
+  isRetryableError,
+  describeError,
+  DEFAULT_LIMITS,
+  isWafBlockPage,
+  isCookieBannerText,
+  WafBlockedError,
+  KNOWN_NAV_HEADINGS,
+} from "./peoples_bank";
 import { fetchHtml, FetchTimeoutError } from "../utils/http";
+import { fetchHtmlWithProxyFallback } from "../utils/proxyFetch";
 
 /**
  * Route fetchHtml by URL substring (spec 096): listings are now all fetched
@@ -989,5 +1003,130 @@ describe("peoples_bank scraper — request limits (spec 096 / issue #225)", () =
       expect(describeError(new Error("HTTP 500"))).toBe("HTTP 500");
       expect(describeError("boom")).toBe("boom");
     });
+  });
+});
+
+// ── Spec 102: WAF block page + cookie banner / section-heading junk ─────────
+
+/** The F5 BIG-IP page the site serves cloud IPs, with HTTP 200 (2026-12-17). */
+const WAF_BLOCK_HTML =
+  "<html><head><title>Request Rejected</title></head><body>The requested URL was rejected. " +
+  "Please consult with your administrator.<br><br>Your support ID is: 1234567890<br><br>" +
+  '<a href="javascript:history.back();">[Go Back]</a></body></html>';
+
+/** The installments page as stored on 2026-12-16: cookie banner + a section heading. */
+const INSTALLMENTS_JUNK_HTML = `
+<!DOCTYPE html><html><body>
+  <div class="cookie-banner">
+    <h3>Your Privacy is Important to Us</h3>
+    <p>We use cookies to enhance your browsing experience, improve website functionality,
+       strengthen security, and analyze website performance. You can accept all cookies or
+       manage your cookie preferences at any time.</p>
+  </div>
+  <div class="cookie-consent-v2">
+    <h4>Cookie settings for this site</h4>
+    <p>We use cookies so the site works. Manage your cookie preferences below.</p>
+  </div>
+  <section>
+    <h3>General Merchants</h3>
+    <p>Solar / Electronics / Mobile Phones / Jewellery / Auto Care &amp; Spare Parts/ Home Appliances</p>
+  </section>
+  <section>
+    <h3>Abans 0% Installment Plan</h3>
+    <p>0% interest for 12 months on People's Bank credit cards. Valid till 31st December 2026.</p>
+  </section>
+</body></html>`;
+
+describe("peoples_bank scraper — WAF block page and junk (spec 102)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  it("isWafBlockPage detects the F5 page and not a normal listing", () => {
+    expect(isWafBlockPage(WAF_BLOCK_HTML)).toBe(true);
+    expect(isWafBlockPage(OFFER_CARD_HTML)).toBe(false);
+    expect(isWafBlockPage(NO_PROMOTIONS_HTML)).toBe(false);
+  });
+
+  it("AC1/AC2: a blocked listing page is re-fetched through the proxy and parsed", async () => {
+    mockPages({ "promotion-category/restaurants": WAF_BLOCK_HTML });
+    vi.mocked(fetchHtmlWithProxyFallback).mockResolvedValue(OFFER_CARD_HTML);
+
+    const offers = await scrape();
+
+    const proxied = vi.mocked(fetchHtmlWithProxyFallback).mock.calls;
+    expect(proxied).toHaveLength(1);
+    expect(proxied[0]![0]).toContain("promotion-category/restaurants");
+    expect(proxied[0]![1]).toBe("peoples_bank");
+    // the direct-fetch callback reports the block so the proxy logs why
+    await expect(proxied[0]![2]()).rejects.toBeInstanceOf(WafBlockedError);
+    expect(offers.length).toBeGreaterThan(0);
+  });
+
+  it("AC3: unblocked pages never touch the proxy", async () => {
+    mockPages({ "promotion-category/restaurants": OFFER_CARD_HTML });
+    await scrape();
+    expect(fetchHtmlWithProxyFallback).not.toHaveBeenCalled();
+  });
+
+  it("AC4: a block page from the proxy too fails the category instead of reading as 0 offers", async () => {
+    mockPages({ "promotion-category/restaurants": WAF_BLOCK_HTML });
+    vi.mocked(fetchHtmlWithProxyFallback).mockResolvedValue(WAF_BLOCK_HTML);
+
+    const offers = await scrape();
+
+    expect(offers).toEqual([]);
+    const errors = vi.mocked(console.error).mock.calls.map((c) => c.map(String).join(" "));
+    expect(errors.some((e) => e.includes("restaurants") && e.includes("Request Rejected"))).toBe(true);
+    const warnings = vi.mocked(console.warn).mock.calls.map((c) => String(c[0]));
+    expect(warnings.some((w) => w.includes("categories failed") && w.includes("restaurants"))).toBe(true);
+  });
+
+  it("AC4: with no proxy configured a blocked category fails once, with no retry", async () => {
+    mockPages({ "promotion-category/restaurants": WAF_BLOCK_HTML });
+    vi.mocked(fetchHtmlWithProxyFallback).mockRejectedValue(
+      new Error("Direct fetch failed for x and no proxy provider is configured for peoples_bank"),
+    );
+
+    await scrape();
+
+    const restaurantCalls = vi
+      .mocked(fetchHtml)
+      .mock.calls.filter((c) => String(c[0]).includes("promotion-category/restaurants"));
+    expect(restaurantCalls).toHaveLength(1);
+  });
+
+  it("isRetryableError: WAF blocks and missing proxies are not retried; transient errors still are", () => {
+    expect(isRetryableError(new WafBlockedError("u", "proxy"))).toBe(false);
+    expect(isRetryableError(new Error("Direct fetch failed for u and no proxy provider is configured for peoples_bank"))).toBe(false);
+    expect(isRetryableError(new Error("HTTP 503"))).toBe(true);
+    expect(isRetryableError(new Error("fetch failed"))).toBe(true);
+  });
+
+  it("AC5/AC6: drops the cookie banner and the General Merchants heading, keeps the real offer", async () => {
+    mockPages({ installments: INSTALLMENTS_JUNK_HTML });
+
+    const offers = await scrape();
+    const titles = offers.map((o) => o.title);
+
+    expect(titles).toContain("Abans 0% Installment Plan");
+    expect(titles).not.toContain("Your Privacy is Important to Us");
+    expect(titles).not.toContain("General Merchants");
+    expect(titles).not.toContain("Cookie settings for this site");
+  });
+
+  it("isCookieBannerText matches consent copy only", () => {
+    expect(isCookieBannerText("We use cookies to enhance your browsing experience.")).toBe(true);
+    expect(isCookieBannerText("You can accept all cookies at any time.")).toBe(true);
+    expect(isCookieBannerText("Free cookies with every coffee at Barista")).toBe(false);
+    expect(isCookieBannerText(undefined)).toBe(false);
+  });
+
+  it("denylist includes the two headings seen live", () => {
+    expect(KNOWN_NAV_HEADINGS.has("your privacy is important to us")).toBe(true);
+    expect(KNOWN_NAV_HEADINGS.has("general merchants")).toBe(true);
   });
 });

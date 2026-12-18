@@ -16,6 +16,11 @@
  * on every page containing Tamil/Sinhala-script manager names in <h2> elements.
  * These are stripped before any parsing to prevent junk data ingestion.
  *
+ * WAF: the site sits behind an F5 BIG-IP firewall that answers cloud IPs
+ * (GitHub Actions runners included) with a "Request Rejected" page and HTTP
+ * 200. Those pages are detected and the request retried through the scraping
+ * proxy (spec 102) rather than parsed as an empty listing.
+ *
  * Returns [] on any error without throwing.
  */
 import { ScrapedOfferSchema, type ScrapedOffer } from "../../specs/data/offer.schema";
@@ -23,6 +28,7 @@ import { fetchHtml, FetchTimeoutError, sleep } from "../utils/http";
 import { parseDiscount } from "../utils/parseDiscount";
 import { htmlToStructuredText } from "../utils/htmlText";
 import { truncateDescription } from "../utils/truncate";
+import { fetchHtmlWithProxyFallback } from "../utils/proxyFetch";
 
 const BASE_URL = "https://www.peoplesbank.lk";
 
@@ -82,7 +88,41 @@ export const KNOWN_NAV_HEADINGS = new Set([
   "privacy policy",
   "terms of use",
   "sitemap",
+  // Spec 102: cookie-consent banner heading and the installments page's
+  // merchant-group section heading — neither is a promotion.
+  "your privacy is important to us",
+  "general merchants",
 ]);
+
+/**
+ * Cookie-consent banner copy (spec 102). A heading followed by this text is
+ * the site's cookie banner, whatever its heading says.
+ */
+const COOKIE_BANNER_RE = /\b(we use cookies|cookie preferences|accept all cookies)\b/i;
+
+/** True when `text` is cookie-consent banner copy rather than offer text. */
+export function isCookieBannerText(text: string | undefined): boolean {
+  return !!text && COOKIE_BANNER_RE.test(text);
+}
+
+/**
+ * The F5 BIG-IP "Request Rejected" page (spec 102). It arrives with HTTP 200,
+ * so `fetchHtml` does not throw; without this check the scraper parsed it as a
+ * listing with no offers (2026-12-17: 0 offers from every category).
+ */
+const WAF_BLOCK_RE = /<title>\s*Request Rejected\s*<\/title>|The requested URL was rejected/i;
+
+export function isWafBlockPage(html: string): boolean {
+  return WAF_BLOCK_RE.test(html);
+}
+
+/** Thrown when a response is the WAF block page rather than real content. */
+export class WafBlockedError extends Error {
+  constructor(url: string, via: string) {
+    super(`WAF block page ("Request Rejected") from ${url} via ${via}`);
+    this.name = "WafBlockedError";
+  }
+}
 
 /**
  * Request limits (spec 096 / issue #225). A run on 2026-12-10 spent ~27 minutes
@@ -296,11 +336,20 @@ async function enrichWithDetailPageValidity(
 /**
  * `fetchHtml` with a per-request timeout and latency logging, so a slow
  * request is named in the log instead of showing up as an unexplained gap.
+ * A direct response that is the WAF block page is retried through the
+ * scraping proxy (spec 102); a block page from the proxy too is an error.
  */
 async function timedFetch(url: string, label: string, timeoutMs: number): Promise<string> {
   const started = Date.now();
   try {
-    const html = await fetchHtml(url, undefined, { timeoutMs });
+    let html = await fetchHtml(url, undefined, { timeoutMs });
+    if (isWafBlockPage(html)) {
+      // Only the block page goes to the proxy; timeouts and 5xx keep the
+      // spec 096 direct-retry path. Throws when no proxy is configured.
+      const blocked = new WafBlockedError(url, "direct fetch");
+      html = await fetchHtmlWithProxyFallback(url, "peoples_bank", () => Promise.reject(blocked));
+      if (isWafBlockPage(html)) throw new WafBlockedError(url, "proxy");
+    }
     const ms = Date.now() - started;
     const slow = ms >= SLOW_REQUEST_MS ? " SLOW" : "";
     console.log(`[peoples_bank] ${label} ${url} ok in ${ms}ms${slow}`);
@@ -316,7 +365,11 @@ async function timedFetch(url: string, label: string, timeoutMs: number): Promis
 /** Timeouts, network-level failures and HTTP 429/5xx are worth retrying; other HTTP errors are not. */
 export function isRetryableError(err: unknown): boolean {
   if (err instanceof FetchTimeoutError) return true;
+  // Blocked by the WAF (or blocked with no proxy to fall back to): asking again
+  // from the same IP gets the same page (spec 102).
+  if (err instanceof WafBlockedError) return false;
   const msg = err instanceof Error ? err.message : String(err);
+  if (/no proxy provider is configured|WAF block page/.test(msg)) return false;
   const http = msg.match(/^HTTP (\d{3})\b/);
   if (!http) return true; // undici "fetch failed", ECONNRESET, etc.
   const status = Number(http[1]);
@@ -579,6 +632,8 @@ function parseViaHeadings(
     const paras = [...after.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/gi)]
       .map(p => stripUiChrome(htmlToStructuredText(p[1]!))).filter(t => t.length > 5);
     const firstPara = paras.find(t => t.toLowerCase() !== rawTitle.toLowerCase());
+    // Skip the cookie-consent banner whatever its heading says (spec 102)
+    if (isCookieBannerText(firstPara)) continue;
     const description = firstPara ? truncateDescription(firstPara) : undefined;
     const { validFrom, validUntil } = extractDates(paras.join(" "));
 
