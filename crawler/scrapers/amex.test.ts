@@ -16,17 +16,39 @@
  *   Extracted description has HTML tags/entities stripped                   → unit, AC1
  *   description longer than 2000 chars is truncated before validation       → unit, AC4
  *   Domino's-style weekly-restriction fixture                               → unit, AC5
+ *
+ * Spec 102 additions (describe "spec 102"): script-template junk heading,
+ * new category pages, detail-page description + fallbacks, fetch-once + cap,
+ * detail-page dates, stable title/merchant. Fixtures in __fixtures__/amex/ are
+ * trimmed real captures of americanexpress.lk.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
 
-vi.mock("../utils/http", () => ({
-  fetchHtmlSessioned: vi.fn(),
-  sleep: vi.fn().mockResolvedValue(undefined),
-}));
+vi.mock("../utils/http", async () => {
+  const actual = await vi.importActual<typeof import("../utils/http")>("../utils/http");
+  return {
+    fetchHtmlSessioned: vi.fn(),
+    sleep: vi.fn().mockResolvedValue(undefined),
+    pLimit: vi.fn(actual.pLimit),
+  };
+});
 
 import { BankSchema } from "../../specs/data/offer.schema";
-import { scrape } from "./amex";
-import { fetchHtmlSessioned } from "../utils/http";
+import {
+  scrape,
+  parseDetailPage,
+  parseOfferCards,
+  stripNonContent,
+  looksLikeTemplate,
+  AMEX_DETAIL_CONCURRENCY,
+  AMEX_DETAIL_MAX_PAGES,
+} from "./amex";
+import { fetchHtmlSessioned, pLimit } from "../utils/http";
+
+const FIXTURES = path.join(__dirname, "__fixtures__", "amex");
+const fixture = (name: string) => fs.readFileSync(path.join(FIXTURES, name), "utf8");
 
 // ── Fixture HTML ─────────────────────────────────────────────────────────────
 
@@ -345,5 +367,197 @@ describe("amex scraper (HTTP)", () => {
     expect(offers.length).toBeGreaterThan(0);
     expect(offers[0]!.merchant).toBe("Fashion Trends");
     expect(offers[0]!.category).toBe("shopping");
+  });
+});
+
+// ── Spec 102 ─────────────────────────────────────────────────────────────────
+
+const BASE = "https://www.americanexpress.lk/en/offers";
+const isCategory = (url: string) => /\/en\/offers\/[a-z-]+$/.test(url);
+
+/** A listing card; `validity` "" leaves the card without a validity line. */
+const card = (slug: string, heading: string, validity = "Valid till 31st December 2026") => `
+<div class="alloffer-box">
+  <a href="${BASE}/dining-offers/${slug}" class="alloffer-box-inner">
+    <div class="alloffer-image"><div class="value-limit"><span>20% savings</span></div></div>
+    <div class="alloffer-text">
+      <div class="alloffer-heading">${heading}</div>
+      <div class="offer-location"></div>
+      ...
+      ${validity ? `<div>${validity}</div>` : ""}
+    </div>
+  </a>
+</div>`;
+
+/** Serves `listing` for the dining page, `empty` for other category pages, and `detail(url)` for detail pages. */
+function route(listing: string, detail: (url: string) => string | Promise<string>) {
+  vi.mocked(fetchHtmlSessioned).mockImplementation(async (url: string) => {
+    if (isCategory(url)) return url.endsWith("/dining-offers") ? listing : EMPTY_HTML;
+    return detail(url);
+  });
+}
+
+describe("spec 102 — junk offer, categories, detail pages", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("AC1: ignores the 'load more' template heading inside <script> (real special-offers capture)", async () => {
+    const listing = fixture("special-offers-listing.html");
+    expect(listing).toContain("'+entry.title+'");
+    route(listing, () => EMPTY_HTML);
+
+    const offers = await scrape();
+
+    expect(offers.map((o) => o.merchant)).toEqual(["Sea-Doo Safari"]);
+    expect(offers.some((o) => o.title.includes("entry."))).toBe(false);
+  });
+
+  it("AC1: rejects a template-looking heading even outside a script", async () => {
+    route(card("junk", "'+entry.title+'") + card("real", "Real Cafe"), () => EMPTY_HTML);
+    const offers = await scrape();
+    expect(offers.map((o) => o.merchant)).toEqual(["Real Cafe"]);
+  });
+
+  it("looksLikeTemplate / stripNonContent", () => {
+    expect(looksLikeTemplate("'+entry.title+'")).toBe(true);
+    expect(looksLikeTemplate("{{ title }}")).toBe(true);
+    expect(looksLikeTemplate("Domino's Pizza")).toBe(false);
+    expect(looksLikeTemplate("Kebabs & Kurries + Bar")).toBe(false);
+    expect(stripNonContent('a<script type="x">b</script><!-- c -->d<style>e</style>')).toBe("ad");
+  });
+
+  it("AC2: requests the four added category pages with their default categories", async () => {
+    vi.mocked(fetchHtmlSessioned).mockImplementation(async (url: string) =>
+      url.endsWith("/jewellery-offers") ? card("ring", "Swarna Mahal") : EMPTY_HTML
+    );
+
+    const offers = await scrape();
+
+    const requested = vi.mocked(fetchHtmlSessioned).mock.calls.map(([u]) => u);
+    for (const slug of ["jewellery-offers", "education-offers", "corporate-card-offers", "automobile"]) {
+      expect(requested).toContain(`${BASE}/${slug}`);
+    }
+    expect(offers).toHaveLength(1);
+    expect(offers[0]!.category).toBe("shopping");
+  });
+
+  it("AC3: description = offer details + special terms, without general T&Cs (real detail capture)", async () => {
+    const detail = fixture("detail-companion-dines.html");
+    route(card("companion-dines-for-free-2", "Companion dines for free"), () => detail);
+
+    const [offer] = await scrape();
+
+    expect(offer!.description).toContain("Kebabs & Kurries - ITC Ratnadipa");
+    expect(offer!.description).toContain("2 pax: 50% discount");
+    expect(offer!.description).toContain("Blackout days: 24th, 25th, and 31st December 2026");
+    expect(offer!.description).toContain("Special Terms & Conditions");
+    expect(offer!.description).toContain("• Applicable for one transaction per Cardholder per day.");
+    expect(offer!.description).not.toContain("General Terms");
+    expect(offer!.description).not.toContain("fake"); // script content ignored
+    expect(offer!.description!.length).toBeLessThanOrEqual(2000);
+  });
+
+  it("AC3: parseDetailPage returns '' for a page without an offer-details block", () => {
+    expect(parseDetailPage(CATEGORY_HTML)).toBe("");
+    expect(parseDetailPage('<div id="nav-home"><p>no block</p></div>')).toBe("");
+  });
+
+  it("AC3: keeps the details when the page has only general terms", () => {
+    const html = `<div id="nav-home"><div class="col-md-6 offerdetail-text"><p>Enjoy 10% savings</p></div></div>
+      <div id="nav-profile"><div class="col-md-12 offerdetail-text"><p><strong>General Terms &amp; Conditions</strong></p><ul><li>Boilerplate</li></ul></div></div>`;
+    expect(parseDetailPage(html)).toBe("Enjoy 10% savings");
+  });
+
+  it("AC3: caps a long detail page at 2000 characters", async () => {
+    const long = `<div id="nav-home"><div class="offerdetail-text">${"<p>Valid on selected items only.</p>".repeat(120)}</div></div>`;
+    route(card("long", "Long Offer"), () => long);
+    const [offer] = await scrape();
+    expect(offer!.description!.length).toBeLessThanOrEqual(2000);
+  });
+
+  it.each([
+    ["throws", () => Promise.reject(new Error("socket hang up"))],
+    ["is blocked", () => BLOCK_HTML],
+    ["shows the error page", () => ERROR_HTML],
+    ["has no offer-details block", () => EMPTY_HTML],
+  ])("AC4: keeps the listing description when the detail page %s", async (_label, detail) => {
+    route(DOMINOS_HTML, detail as () => string | Promise<string>);
+    const offers = await scrape();
+    expect(offers).toHaveLength(1);
+    expect(offers[0]!.description).toContain("Tuesday");
+  });
+
+  it("AC5: fetches each unique detail page once, through pLimit with the set concurrency", async () => {
+    const listing = card("a", "Offer A") + card("a", "Offer A") + card("b", "Offer B");
+    vi.mocked(fetchHtmlSessioned).mockImplementation(async (url: string) => {
+      if (isCategory(url)) return url.endsWith("/dining-offers") || url.endsWith("/lodging-offers") ? listing : EMPTY_HTML;
+      return EMPTY_HTML;
+    });
+
+    await scrape();
+
+    const detailCalls = vi.mocked(fetchHtmlSessioned).mock.calls.map(([u]) => u).filter((u) => !isCategory(u));
+    expect(detailCalls.sort()).toEqual([`${BASE}/dining-offers/a`, `${BASE}/dining-offers/b`]);
+    expect(vi.mocked(pLimit)).toHaveBeenCalledWith(expect.any(Array), AMEX_DETAIL_CONCURRENCY);
+    expect(AMEX_DETAIL_CONCURRENCY).toBeLessThanOrEqual(3);
+  });
+
+  it("AC5: stops at AMEX_DETAIL_MAX_PAGES; later offers keep the listing text", async () => {
+    const listing = Array.from({ length: AMEX_DETAIL_MAX_PAGES + 2 }, (_, i) => card(`o${i}`, `Offer ${i}`)).join("");
+    route(listing, () => EMPTY_HTML);
+
+    const offers = await scrape();
+
+    const detailCalls = vi.mocked(fetchHtmlSessioned).mock.calls.filter(([u]) => !isCategory(u));
+    expect(detailCalls).toHaveLength(AMEX_DETAIL_MAX_PAGES);
+    expect(offers).toHaveLength(AMEX_DETAIL_MAX_PAGES + 2);
+  });
+
+  it("AC6: takes dates from the detail text when the listing card has none", async () => {
+    const detail = `<div id="nav-home"><div class="offerdetail-text"><p>Enjoy 20% savings</p><p>Valid till 28th February 2027</p></div></div>`;
+    route(card("nodate", "No Date Cafe", ""), () => detail);
+
+    const [offer] = await scrape();
+
+    expect(offer!.validUntil).toEqual(new Date(2027, 1, 28));
+  });
+
+  it("AC6: the listing date wins when present", async () => {
+    const detail = `<div id="nav-home"><div class="offerdetail-text"><p>Valid till 28th February 2027</p></div></div>`;
+    route(card("dated", "Dated Cafe"), () => detail);
+    const [offer] = await scrape();
+    expect(offer!.validUntil).toEqual(new Date(2026, 11, 31));
+  });
+
+  it("keeps cards whose link has no /en/ segment as separate offers (KFC-style)", async () => {
+    const noEn = (slug: string, heading: string) =>
+      card(slug, heading).replace(`${BASE}/dining-offers/${slug}`, `https://www.americanexpress.lk/offers/dining-offers/${slug}`);
+    route(noEn("kfc", "KFC") + noEn("coffee-on-us-1", "Coffee on Us"), () => EMPTY_HTML);
+
+    const offers = await scrape();
+
+    expect(offers.map((o) => o.sourceUrl)).toEqual([
+      "https://www.americanexpress.lk/offers/dining-offers/kfc",
+      "https://www.americanexpress.lk/offers/dining-offers/coffee-on-us-1",
+    ]);
+  });
+
+  it("reads every field from the card's own anchor, never a neighbour's", () => {
+    const html = card("first", "First Cafe") + card("second", "Second Cafe", "").replace("20% savings", "50% savings");
+    const cards = parseOfferCards(html);
+    expect(cards.map((c) => [c.merchant, c.detailUrl.split("/").pop(), c.discountText, c.validityText])).toEqual([
+      ["First Cafe", "first", "20% savings", "Valid till 31st December 2026"],
+      ["Second Cafe", "second", "50% savings", ""],
+    ]);
+    // The site's "..." placeholder is not a condition.
+    expect(cards[0]!.conditionsText).toBe("");
+  });
+
+  it("AC7: title and merchant stay the listing heading when a detail page is parsed", async () => {
+    route(card("companion-dines-for-free-2", "Companion dines for free"), () => fixture("detail-companion-dines.html"));
+    const [offer] = await scrape();
+    expect(offer!.title).toBe("Companion dines for free");
+    expect(offer!.merchant).toBe("Companion dines for free");
   });
 });
