@@ -118,6 +118,9 @@ OfferSchema.index({ isExpired: 1, offerType: 1, createdAt: -1, _id: -1 });
 // "Expiring soon" sort: validUntil window query + ascending sort
 OfferSchema.index({ isExpired: 1, validUntil: 1, _id: 1 });
 
+// "Highest discount" sort (spec 097): discountPercentage desc, missing last
+OfferSchema.index({ isExpired: 1, discountPercentage: -1, createdAt: -1, _id: -1 });
+
 // Upsert matching (bank + merchant + title = unique offer identity)
 OfferSchema.index({ bank: 1, merchant: 1, title: 1 }, { unique: false });
 

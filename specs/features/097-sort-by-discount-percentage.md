@@ -4,9 +4,9 @@
 
 ## Status
 - [x] Spec drafted
-- [ ] Spec reviewed
-- [ ] Implementation started
-- [ ] Tests written
+- [x] Spec reviewed (issue labelled `approved`)
+- [x] Implementation started
+- [x] Tests written
 - [ ] Done
 
 ## Purpose
@@ -58,14 +58,14 @@ The "Sort by" section of the filter drawer (`FilterDrawer.tsx`) shows a third bu
 a non-default sort, the same way it does for `expiringSoon`.
 
 ## Acceptance Criteria
-- [ ] AC1: `SortSchema` accepts `discountDesc`, and `OfferQuerySchema` parses `sort=discountDesc`.
-- [ ] AC2: `GET /api/offers?sort=discountDesc` returns offers ordered by `discountPercentage` descending, with ties broken by `createdAt` descending.
-- [ ] AC3: Offers without `discountPercentage` appear after all offers that have one.
-- [ ] AC4: `sort=discountDesc` works with `bank`, `category`, `offerType` and `q` filters. Results are filtered first, then sorted.
-- [ ] AC5: The filter drawer shows a `sort-discountDesc` button labelled "Highest Discount". Selecting it and applying pushes `sort=discountDesc` to the URL.
-- [ ] AC6: When the URL has `sort=discountDesc`, the drawer opens with that button selected, and the page counts it as an active filter.
-- [ ] AC7: `sort=invalidValue` still returns 400 from the API.
-- [ ] AC8: `specs/api/openapi.yaml` documents the new enum value.
+- [x] AC1: `SortSchema` accepts `discountDesc`, and `OfferQuerySchema` parses `sort=discountDesc`.
+- [x] AC2: `GET /api/offers?sort=discountDesc` returns offers ordered by `discountPercentage` descending, with ties broken by `createdAt` descending.
+- [x] AC3: Offers without `discountPercentage` appear after all offers that have one.
+- [x] AC4: `sort=discountDesc` works with `bank`, `category`, `offerType` and `q` filters. Results are filtered first, then sorted.
+- [x] AC5: The filter drawer shows a `sort-discountDesc` button labelled "Highest Discount". Selecting it and applying pushes `sort=discountDesc` to the URL.
+- [x] AC6: When the URL has `sort=discountDesc`, the drawer opens with that button selected, and the page counts it as an active filter.
+- [x] AC7: `sort=invalidValue` still returns 400 from the API.
+- [x] AC8: `specs/api/openapi.yaml` documents the new enum value.
 
 ## Test Cases
 
@@ -97,3 +97,15 @@ a non-default sort, the same way it does for `expiringSoon`.
   discount sizes. It works alongside this spec but does not depend on it.
 - Consider adding an index on `{ discountPercentage: -1, createdAt: -1 }` if query plans show
   in-memory sorts. Record the decision in the PR.
+- **Implementation decisions (2026-12-18):**
+  - The sort spec is `{ discountPercentage: -1, createdAt: -1, _id: -1 }`, built by
+    `src/lib/offers/sortOrder.ts`. The trailing `_id` matches the existing sorts' deterministic
+    tiebreaker, so pages stay stable.
+  - Index `{ isExpired: 1, discountPercentage: -1, createdAt: -1, _id: -1 }` is added to the
+    Mongoose model next to the other per-sort indexes. Query plans couldn't be checked (no DB in the
+    implementer sandbox), but the default `{ isExpired: false }` listing would otherwise do an
+    in-memory sort over every active offer.
+  - With `q`, hybrid search (spec 087 Stage 4) fuses by RRF. The discount sort only breaks ties in
+    the keyword leg, the same as `latest` / `expiringSoon`.
+  - Sort buttons now carry `aria-pressed` so the selected state is exposed to assistive tech and
+    tests.

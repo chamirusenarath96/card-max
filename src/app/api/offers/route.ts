@@ -17,6 +17,7 @@
  *                    query embedding is available, else Atlas Search keyword-only,
  *                    else regex fallback
  *   sort           – "latest" (default, createdAt desc) | "expiringSoon" (validUntil asc, within 3 days)
+ *                    | "discountDesc" (discountPercentage desc, missing last, then createdAt desc — spec 097)
  *   page / limit   – pagination (default 1 / 20)
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -24,6 +25,7 @@ import type { PipelineStage } from "mongoose";
 import { dbConnect } from "@/lib/db/connect";
 import { OfferModel } from "@/lib/models/offer.model";
 import { OfferQuerySchema } from "../../../../specs/data/offer.schema";
+import { buildSortOrder } from "@/lib/offers/sortOrder";
 import { buildActiveDateConditions } from "@/lib/offers/dateFilters";
 import { OFFER_PUBLIC_PROJECTION } from "@/lib/offers/projection";
 import { getQueryEmbedding } from "@/lib/search/queryEmbedding";
@@ -115,13 +117,12 @@ export async function GET(request: NextRequest) {
       };
     }
 
-    // Sort order: "expiringSoon" = validUntil asc, "latest" = createdAt desc
+    // Sort order: "expiringSoon" = validUntil asc, "latest" = createdAt desc,
+    // "discountDesc" = discountPercentage desc then createdAt desc (spec 097).
     // _id is always appended as a deterministic tiebreaker so pagination is
     // stable even when many documents share the same createdAt timestamp
     // (e.g. after a bulk scrape run inserts dozens of offers in one second).
-    const sortOrder: Record<string, 1 | -1> = sort === "expiringSoon"
-      ? { validUntil: 1, _id: 1 }
-      : { createdAt: -1, _id: -1 };
+    const sortOrder = buildSortOrder(sort);
 
     const skip = (page - 1) * limit;
 

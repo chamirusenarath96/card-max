@@ -3,7 +3,7 @@
  * Spec: specs/features/084-applicable-dates-strict-date-policy.md (AC9)
  */
 import { describe, it, expect } from "vitest";
-import { OfferSchema, OfferInputSchema, ScrapedOfferSchema } from "./offer.schema";
+import { OfferSchema, OfferInputSchema, ScrapedOfferSchema, SortSchema, OfferQuerySchema } from "./offer.schema";
 
 const base = {
   bank: "hnb",
@@ -44,5 +44,28 @@ describe("offer schema (spec 084)", () => {
   it("accepts the inferred flags", () => {
     const r = OfferInputSchema.safeParse({ ...dated, validFromInferred: true, validUntilInferred: false });
     expect(r.success && r.data.validFromInferred).toBe(true);
+  });
+});
+
+describe("sort schema (spec 097)", () => {
+  it("AC1 — SortSchema accepts latest, expiringSoon and discountDesc", () => {
+    for (const v of ["latest", "expiringSoon", "discountDesc"]) {
+      expect(SortSchema.safeParse(v).success).toBe(true);
+    }
+  });
+
+  it("AC1 — OfferQuerySchema parses sort=discountDesc", () => {
+    const parsed = OfferQuerySchema.parse({ sort: "discountDesc" });
+    expect(parsed.sort).toBe("discountDesc");
+  });
+
+  it("OfferQuerySchema still defaults sort to latest", () => {
+    expect(OfferQuerySchema.parse({}).sort).toBe("latest");
+  });
+
+  it("AC7 — unknown sort values are rejected", () => {
+    expect(SortSchema.safeParse("invalidValue").success).toBe(false);
+    expect(SortSchema.safeParse("discountAsc").success).toBe(false);
+    expect(OfferQuerySchema.safeParse({ sort: "invalidValue" }).success).toBe(false);
   });
 });

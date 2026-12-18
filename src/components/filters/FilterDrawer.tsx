@@ -303,11 +303,13 @@ export function FilterDrawer({
                   {[
                     { value: "latest", label: "Latest" },
                     { value: "expiringSoon", label: "Expiring Soon" },
+                    { value: "discountDesc", label: "Highest Discount" },
                   ].map(({ value, label }) => (
                     <Button
                       key={value}
                       type="button"
                       data-testid={`sort-${value}`}
+                      aria-pressed={pendingSort === value}
                       variant={pendingSort === value ? "default" : "outline"}
                       className="h-auto min-h-10 rounded-md px-4 py-2 text-sm font-medium"
                       onClick={() => setPendingSort(value)}

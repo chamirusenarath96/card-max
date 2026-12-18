@@ -130,9 +130,10 @@ paths:
             Sort order for results.
             - `latest` *(default)* — newest offers first (`createdAt` desc)
             - `expiringSoon` — offers expiring within the next 3 days, sorted by `validUntil` asc
+            - `discountDesc` — highest `discountPercentage` first; offers without a percentage come last; ties by `createdAt` desc. With `q`, search relevance still ranks first.
           schema:
             type: string
-            enum: [latest, expiringSoon]
+            enum: [latest, expiringSoon, discountDesc]
             default: latest
         - name: page
           in: query
