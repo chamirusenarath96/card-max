@@ -143,7 +143,8 @@ For a model or dimension change, see §3 "Re-embedding without downtime".
 - [x] AC5: `/api/offers/{id}/similar` never returns the source offer or an
   expired offer, and returns category-based results when the source offer has
   no embedding or `$vectorSearch` throws
-- [ ] AC6: On the eval set, hybrid search recall@5 ≥ keyword-only recall@5
+- [x] AC6: On the eval set, hybrid search recall@5 ≥ keyword-only recall@5
+  _(2026-12-18: hybrid 53.4% vs keyword 32.8% — see §6)_
 - [x] AC7: `/api/offers?q=` falls back to keyword-only when query embedding
   fails, with the same response shape and no 5xx
 - [ ] AC8: `POST /api/ask` returns citations whose `offerId`s are all a subset
@@ -182,11 +183,11 @@ For a model or dimension change, see §3 "Re-embedding without downtime".
   results below a minimum similarity score (initial value chosen from the eval
   set and recorded in §4); a query with no result above it returns keyword
   results only (Stages 3–4)
-  _(Stages 2–3 done: `numCandidates` = 10 × limit, `MIN_VECTOR_SCORE` = 0.75
-  provisional — see §4; `/similar` tops up with category matches when too few
-  clear it. Stage 4: no vector hit above the min score → `runHybridSearch()`
-  returns `null` and `/api/offers?q=` serves keyword-only results. The value
-  itself is still provisional until the §6 vector/hybrid run)_
+  _(Stages 2–3 done: `numCandidates` = 10 × limit; `/similar` tops up with
+  category matches when too few clear the min score. Stage 4: no vector hit
+  above the min score → `runHybridSearch()` returns `null` and
+  `/api/offers?q=` serves keyword-only results. `MIN_VECTOR_SCORE` tuned to
+  0.78 on the eval set on 2026-12-18 — see §4)_
 - [x] AC17: Each stored vector carries `embeddingModel`, `embeddingDims`,
   `embeddingInputVersion`, `embeddingInputHash` and `embeddedAt`; a change to
   any of the first four marks the offer stale (Stage 1)
@@ -364,6 +365,24 @@ Retrieval rules (amended 2026-12-14):
   set; recalibrate it alongside the §6 vector/hybrid run and before Stage 4
   relies on it. Too high only costs recall (`/similar` tops up with category
   matches), never correctness.
+  _Tuned 2026-12-18:_ **`MIN_VECTOR_SCORE = 0.78`** (cosine 0.56). Sweep over
+  1,051 active offers with stored vectors, 29 queries
+  (`npm run eval:search -- --from-db --sweep`, `search-eval.yml`):
+
+  | min score | hybrid R@5 | hybrid MRR@10 | vector hits kept (of 50) | relevant hits kept |
+  |---|---|---|---|---|
+  | 0.75 (old) | 48.9% | 0.518 | 50.0 | 67/67 |
+  | 0.77 | 52.3% | 0.531 | 46.1 | 67/67 |
+  | **0.78** | **53.4%** | **0.531** | **40.7** | **64/67** |
+  | 0.79 | 50.6% | 0.506 | 30.4 | 61/67 |
+  | 0.80 | 47.1% | 0.496 | 23.5 | 57/67 |
+  | 0.82 | 41.4% | 0.460 | 11.2 | 36/67 |
+
+  At 0.75 every query kept all 50 vector candidates, so the cut-off filtered
+  nothing and each search was padded to 50 results with weak matches. 0.78 is
+  the best on both hybrid metrics; above it, relevant hits are lost faster
+  than noise. The tail is still long (~41 hits a query): cutting it further
+  needs a relative cut-off or a better fusion, not a higher absolute score.
 - **Reranking (Stage 5):** for `/api/ask`, the top ~20 fused results are
   reordered by a reranking model through the router (task `rerank`, #238)
   before the top k = 8 go to the LLM. Plain `/api/offers?q=` does not rerank
@@ -422,6 +441,23 @@ never goes past the cap.
   | keyword (BM25) | **31.6%** |
   | vector | _pending: needs `GEMINI_API_KEY`_ |
   | hybrid (RRF) | _pending: needs `GEMINI_API_KEY`_ |
+
+- **Results, 2026-12-18, `--from-db` (1,051 active offers, all with
+  current-profile vectors), `MIN_VECTOR_SCORE = 0.78`** — recorded as
+  `crawler/enrichment/eval/baseline.json`, so the AC18 gate is now live:
+
+  | Strategy | recall@5 (29 queries) | MRR@10 |
+  |---|---|---|
+  | keyword (BM25) | 32.8% | 0.330 |
+  | vector | **68.4%** | **0.585** |
+  | hybrid (RRF) | 53.4% | 0.531 |
+
+  Hybrid clears keyword (AC6) but trails vector alone by 15 points: on
+  queries like "seafood dinner in Colombo", "fried chicken fast food" and
+  "teeth whitening at the dentist" vector ranks the right offer first and
+  keyword's off-topic hits push it out of the fused top 5. Tuning the fusion
+  (weighting, RRF k, keyword candidate depth) is follow-up work; the gate
+  protects the current number meanwhile.
 
   Keyword scores 0% on all 4 Sinhala/Tamil queries and on 12 of 25 English
   paraphrases ("gym membership", "fried chicken", "Chinese dim sum"). That is the gap
@@ -513,9 +549,9 @@ never goes past the cap.
 |---|---|
 | 0 — research decision, eval set + script, RRF helper | Done in this PR (vector/hybrid eval numbers deferred to Stage 1, see §6) |
 | 1 — embedding profile module, populate embeddings + version metadata, backfill | Done (#239); §6 vector/hybrid eval numbers still pending a run with `GEMINI_API_KEY` |
-| 2 — vector index + `$vectorSearch` helper (`numCandidates`, min score, embedding projection) | Done (min score provisional, see §4) |
+| 2 — vector index + `$vectorSearch` helper (`numCandidates`, min score, embedding projection) | Done (min score tuned to 0.78 on 2026-12-18, see §4) |
 | 3 — semantic `/similar` | Done |
-| 4 — hybrid `?q=` (uses `src/lib/search/hybrid.ts`) + query-embedding cache + eval CI gate | Done; AC6 and the gate's hybrid baseline wait on the §6 run with `GEMINI_API_KEY` |
+| 4 — hybrid `?q=` (uses `src/lib/search/hybrid.ts`) + query-embedding cache + eval CI gate | Done; hybrid baseline recorded 2026-12-18 (§6), AC6 met |
 | 5 — `POST /api/ask` + Ask box + rerank | Not started — **blocked on #238 (model router)** |
 
 ## Documentation Impact

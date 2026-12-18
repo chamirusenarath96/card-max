@@ -385,3 +385,107 @@ export function checkBaseline(
     : { status: "pass", message: summary };
 }
 
+
+// ── Vector score cut-off sweep (spec 087 AC16 tuning) ────────────────────────
+
+/** Atlas `vectorSearchScore` cut-offs tried by `--sweep` (cosine = 2 × score − 1). */
+export const DEFAULT_SWEEP_CUTOFFS: readonly number[] = [0.7, 0.75, 0.76, 0.77, 0.78, 0.79, 0.8, 0.82, 0.84];
+
+export interface CutoffResult {
+  /** Atlas-scale minimum score. */
+  minScore: number;
+  hybridRecall: number;
+  hybridMrr: number;
+  vectorRecall: number;
+  /** Mean vector hits per query that survive the cut-off (of `candidates`). */
+  meanKept: number;
+  /** Relevant offers (matching an expected label) in the uncut top `candidates`, summed over queries. */
+  relevantTotal: number;
+  /** …of which survive the cut-off. */
+  relevantKept: number;
+}
+
+/** Wraps an embedder so repeated calls with the same texts hit a cache. */
+export function memoizeEmbed(embed: EmbedFn): EmbedFn {
+  const cache = new Map<string, Promise<number[][]>>();
+  return (texts, kind) => {
+    const key = `${kind}\u0000${texts.join("\u0001")}`;
+    let hit = cache.get(key);
+    if (!hit) {
+      hit = embed(texts, kind);
+      cache.set(key, hit);
+    }
+    return hit;
+  };
+}
+
+/**
+ * Scores each cut-off: hybrid recall@k / MRR, and how many vector hits — and
+ * how many *relevant* vector hits — survive it. Recall@5 alone can't pick the
+ * cut-off: the weak tail sits below rank 5, so it only shows up in `meanKept`.
+ * Queries are embedded once.
+ */
+export async function sweepCutoffs(
+  options: Omit<EvaluateOptions, "minVectorScore" | "embed"> & {
+    embed: EmbedFn;
+    cutoffs?: readonly number[];
+  }
+): Promise<CutoffResult[]> {
+  const { cutoffs = DEFAULT_SWEEP_CUTOFFS, candidates = 50, ...rest } = options;
+  const embed = memoizeEmbed(options.embed);
+  const { offers, queries } = options;
+  const offerVectors: ReadonlyMap<string, readonly number[]> =
+    options.offerVectors ??
+    new Map(
+      await embed(offers.map(buildEmbeddingInput), "document").then((vecs) =>
+        offers.map((o, i) => [o._id, vecs[i]] as const)
+      )
+    );
+  const queryVectors = await embed(
+    queries.map((q) => q.query),
+    "query"
+  );
+  const offersById = new Map(offers.map((o) => [o._id, o]));
+  const isRelevant = (id: string, q: EvalQuery) => {
+    const o = offersById.get(id);
+    return o !== undefined && q.expected.some((e) => matchesExpected(o, e));
+  };
+  const scored = queries.map((q, i) =>
+    vectorRank(queryVectors[i], offerVectors, candidates).map((id) => ({
+      cosine: cosineSimilarity(queryVectors[i], offerVectors.get(id) as readonly number[]),
+      relevant: isRelevant(id, q),
+    }))
+  );
+  const relevantTotal = scored.reduce((n, hits) => n + hits.filter((h) => h.relevant).length, 0);
+
+  const results: CutoffResult[] = [];
+  for (const minScore of cutoffs) {
+    const minCosine = 2 * minScore - 1;
+    const report = await evaluate({ ...rest, candidates, embed, offerVectors, minVectorScore: minScore });
+    const kept = scored.map((hits) => hits.filter((h) => h.cosine >= minCosine));
+    results.push({
+      minScore,
+      hybridRecall: report.meanRecall.hybrid,
+      hybridMrr: report.meanMrr.hybrid,
+      vectorRecall: report.meanRecall.vector,
+      meanKept: queries.length === 0 ? 0 : kept.reduce((n, h) => n + h.length, 0) / queries.length,
+      relevantTotal,
+      relevantKept: kept.reduce((n, hits) => n + hits.filter((h) => h.relevant).length, 0),
+    });
+  }
+  return results;
+}
+
+/** One line per cut-off, for the `--sweep` CLI. */
+export function formatSweep(results: readonly CutoffResult[], candidates = 50): string {
+  const pct = (n: number) => (Number.isNaN(n) ? "n/a" : `${(n * 100).toFixed(1)}%`);
+  return [
+    `min score  cosine  hybrid R@5  hybrid MRR  vector R@5  vector hits kept (of ${candidates})  relevant kept`,
+    ...results.map(
+      (r) =>
+        `  ${r.minScore.toFixed(2)}     ${(2 * r.minScore - 1).toFixed(2)}    ${pct(r.hybridRecall).padStart(6)}      ${
+          Number.isNaN(r.hybridMrr) ? "n/a" : r.hybridMrr.toFixed(3)
+        }       ${pct(r.vectorRecall).padStart(6)}      ${r.meanKept.toFixed(1).padStart(5)}                    ${r.relevantKept}/${r.relevantTotal}`
+    ),
+  ].join("\n");
+}
