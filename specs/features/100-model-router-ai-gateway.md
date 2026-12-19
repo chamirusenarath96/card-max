@@ -5,9 +5,9 @@
 ## Status
 - [x] Spec drafted
 - [ ] Spec reviewed
-- [x] Implementation started — **embeddings slice only** (2026-12-16, see
-  "Embeddings slice" below); the LLM task router (AC1–AC6, AC10–AC14) is not
-  started
+- [x] Implementation started — **embeddings slice** (2026-12-16) and
+  **router slice** (2026-12-19, see "Router slice" below). Enrichment
+  migration (AC12, AC13, AC16 for `enrich.yml`) is not started
 - [ ] Tests written
 - [ ] Done
 
@@ -49,6 +49,49 @@ this spec, **paid from gateway credits instead of BYOK**:
 - Still open: whether `rerank` and the enrichment tasks (`enrich-summary`,
   `enrich-vision`) use credits or stay BYOK. The BYOK bullet below now covers
   only those
+
+## Router slice (implemented 2026-12-19)
+The LLM task router is built so spec 087 Stage 5 and spec 088 can call it.
+Enrichment is **not** migrated yet: whether `enrich-summary` / `enrich-vision`
+run on gateway credits or BYOK is still an open owner decision (see
+"Embeddings slice"), and moving them would change who pays for every
+enrichment call. Until that is decided, `crawler/enrichment/` keeps the
+spec-057 providers unchanged.
+- `src/lib/ai/tasks.ts` — Zod-validated task map (AC1). Capability rules
+  checked at load: no duplicate models, rerank tasks use only `*/rerank*`
+  models and allow nothing else, text tasks contain no rerank model, vision
+  tasks contain no text-only model. `resolveTaskProfile()` drops Groq-backed
+  models when `GROQ_API_KEY` is unset and promotes the next model if the
+  primary was one (AC11)
+- `src/lib/ai/client.ts` — `generateText`, `generateFromImage`, `rerank`,
+  `embed` (pass-through to the pinned profile). One gateway request per call
+  (`maxRetries: 0`); fallbacks go in `providerOptions.gateway.models`. The
+  operation guard runs before credentials are checked or any request is made
+  (AC4). Timeouts abort via `AbortSignal` and also race a timer, so a
+  provider that ignores the signal still surfaces `AiTimeoutError` (AC5).
+  Errors are classified by walking `lastError` / `errors` / `cause`: 401 →
+  `AiConfigError`, 429 / 402 / budget 403 / quota text → `AiQuotaError`,
+  abort → `AiTimeoutError`, anything else → `AiProviderError` (AC6). One
+  `console.info` JSON line per call (AC10). `modelUsed` comes from the
+  gateway's `response.modelId`, mapped back to the chain's `provider/model`
+  id; `fallbackUsed` is `modelUsed !== primary`
+- `src/lib/ai/errors.ts` — typed errors, each with `errorType`
+- `src/lib/ai/noNextImports.test.ts` — static scan: no `next/*` and no `@/`
+  alias imports under `src/lib/ai/` (AC14)
+- Model choices (gateway catalog checked 2026-12-19, `@ai-sdk/gateway`
+  4.0.170 / `ai` 7.1.8):
+
+| Task | Primary | Fallbacks | timeoutMs | maxOutputTokens |
+|------|---------|-----------|-----------|-----------------|
+| `enrich-summary` | `google/gemini-2.5-flash-lite` | `google/gemini-3.1-flash-lite`, `meta/llama-3.3-70b` (Groq-backed, only with `GROQ_API_KEY`) | 30 000 | 1024 |
+| `enrich-vision` | `google/gemini-2.5-flash` | `google/gemini-2.5-flash-lite` | 60 000 | 2048 |
+| `rag-answer` | `google/gemini-2.5-flash-lite` | `google/gemini-3.1-flash-lite` | 15 000 | 600 |
+| `rerank` | `cohere/rerank-v3.5` | — | 5 000 | 1 (unused) |
+
+  `rerank` has no fallback because gateway fallback lists for reranking
+  models are not documented; Stage 5 should treat an `AiError` from rerank as
+  "keep the fused order". The enrichment model ids are provisional until the
+  migration decides credits vs BYOK
 
 ## Purpose
 Enrichment (`semanticSummary`, image condition extraction), spec 087 Stage 5
@@ -181,22 +224,22 @@ agent search, spec 088), which define their own contracts.
 None — no user-facing change. Enrichment output on the site is unchanged.
 
 ## Acceptance Criteria
-- [ ] AC1: `src/lib/ai/tasks.ts` defines `enrich-summary`, `enrich-vision`,
+- [x] AC1 _(router slice)_: `src/lib/ai/tasks.ts` defines `enrich-summary`, `enrich-vision`,
   `rag-answer` and `rerank`, each with primary model, ordered fallbacks,
   `timeoutMs`, `maxOutputTokens` and `operations`; the config is validated by
   Zod at load and an invalid entry throws at startup.
-- [ ] AC2: `generateText(task, …)` sends the task's primary model and its
+- [x] AC2 _(router slice)_: `generateText(task, …)` sends the task's primary model and its
   fallbacks, in order, as the gateway `models` list; the resolved
   `modelUsed` is returned/logged.
-- [ ] AC3: When the primary model fails and a fallback answers, the call
+- [x] AC3 _(router slice)_: When the primary model fails and a fallback answers, the call
   succeeds and the log line has `fallbackUsed: true` and `modelUsed` set to
   the fallback.
-- [ ] AC4: Calling an operation not listed in a task's `operations` (e.g.
+- [x] AC4 _(router slice)_: Calling an operation not listed in a task's `operations` (e.g.
   `generateFromImage("rag-answer", …)`) throws `AiOperationNotAllowedError`
   without any network call.
-- [ ] AC5: A call exceeding the task's `timeoutMs` is aborted and throws
+- [x] AC5 _(router slice)_: A call exceeding the task's `timeoutMs` is aborted and throws
   `AiTimeoutError`.
-- [ ] AC6: Quota (429 / gateway quota) on every model in the chain throws
+- [x] AC6 _(router slice)_: Quota (429 / gateway quota) on every model in the chain throws
   `AiQuotaError`; provider 5xx/other failures throw `AiProviderError`.
 - [x] AC7 _(embeddings slice)_: `embed()` always requests `google/gemini-embedding-001` with 768
   dimensions and never sends a `models` fallback list or `order`.
@@ -205,10 +248,10 @@ None — no user-facing change. Enrichment output on the site is unchanged.
 - [x] AC9 _(embeddings slice)_: A returned vector whose length is not 768 raises
   `EmbeddingProfileMismatchError` _(implemented as
   `EmbeddingError("invalid_response")`, the existing 087 error type)_.
-- [ ] AC10: Every call logs one JSON line with `task`, `requestedModel`,
+- [x] AC10 _(router slice)_: Every call logs one JSON line with `task`, `requestedModel`,
   `modelUsed`, `fallbackUsed`, `inputTokens`, `outputTokens`, `latencyMs`
   (and `errorType` on failure), and no prompt text or keys.
-- [ ] AC11: With `GROQ_API_KEY` unset, no task's chain contains a Groq model
+- [x] AC11 _(router slice: chain gating done; "enrichment runs Gemini-only" is verified when enrichment migrates)_: With `GROQ_API_KEY` unset, no task's chain contains a Groq model
   and enrichment runs Gemini-only; with it set, Groq models appear where
   configured (text tasks only, never `enrich-vision`).
 - [ ] AC12: `semanticSummary.ts` and `extractConditionsFromImages.ts` call the
@@ -216,7 +259,7 @@ None — no user-facing change. Enrichment output on the site is unchanged.
   removed (no remaining imports), and the existing enrichment tests pass.
 - [ ] AC13: `run.ts` circuit breaker does not count a call that succeeded on a
   fallback model as a failure.
-- [ ] AC14: The module works from the crawler runtime: `src/lib/ai/` imports no
+- [x] AC14 _(router slice)_: The module works from the crawler runtime: `src/lib/ai/` imports no
   `next/*` module (enforced by a test).
 - [x] AC15 _(embeddings slice)_: Gateway auth reads `AI_GATEWAY_API_KEY` when set, otherwise relies
   on the Vercel OIDC token; when neither is present the module throws a clear

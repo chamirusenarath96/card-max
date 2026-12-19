@@ -64,6 +64,11 @@ Next.js 16 (App Router) on Vercel
                                   (gemini-embedding-001 @ 768, no fallback) — spec 087;
                                   called through Vercel AI Gateway — spec 100
   └── /src/lib/ai/embeddingInput.ts → embedding input text, hash, stale check — spec 087
+  └── /src/lib/ai/tasks.ts       → model router task config (Zod-validated: primary,
+                                  fallbacks, timeout, operations per task) — spec 100
+  └── /src/lib/ai/client.ts      → model router: generateText / generateFromImage /
+                                  rerank via Vercel AI Gateway, typed errors, one JSON
+                                  log line per call; no `next/*` imports — spec 100
   └── /src/lib/offers/projection.ts → OFFER_PUBLIC_PROJECTION (never ship vectors) — spec 087
 
 Crawler (GitHub Actions daily cron)
