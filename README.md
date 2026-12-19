@@ -1750,6 +1750,7 @@ All feature specs live in `specs/`:
 | `specs/features/093-crawler-failure-issue-dedup-and-failed-step.md` | Crawler failure issues: one issue per root cause (signature de-dup), failed step + output tail (#221) |
 | `specs/features/095-conversational-offer-assistant.md` | Conversational offer assistant: Ask tab in the Ctrl+K drawer, multi-turn `/api/ask`, groundedness guard + eval (#226) |
 | `specs/features/096-peoples-bank-fetch-timeouts.md` | People's Bank scraper: per-request timeouts, category retries, listings-before-details, bounded detail phase + latency logs (#225) |
+| `specs/features/103-calendar-rolling-year-range.md` | Date-range calendar: today-relative year range (last year → +2 years) so offers into next year can be filtered (#249) |
 
 ---
 
