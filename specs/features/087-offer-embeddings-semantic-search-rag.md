@@ -296,7 +296,9 @@ Embeddings are treated differently from chat/answer calls:
   same dims, no `models` fallback list), so stored vectors stay valid.
 - **Chat/answer calls are routed** by task through #238 with fallbacks:
   `rag-answer` and `rerank` (Stage 5), later `agent` (#190).
-  **Stage 5 depends on #238.**
+  **Stage 5 depends on #238.** _(Unblocked 2026-12-19: the spec 100 router
+  slice provides `generateText("rag-answer", …)` and `rerank("rerank", …)` in
+  `src/lib/ai/client.ts`.)_
 - **Cost (amended 2026-12-16, owner decision):** embeddings and `rag-answer`
   go through the gateway **paid from gateway credits (no BYOK)**, bounded by
   the AI Gateway team budget cap with auto top-up off. Reaching the cap is
@@ -580,7 +582,7 @@ never goes past the cap.
 | 2 — vector index + `$vectorSearch` helper (`numCandidates`, min score, embedding projection) | Done (min score tuned to 0.78 on 2026-12-18, see §4) |
 | 3 — semantic `/similar` | Done |
 | 4 — hybrid `?q=` (uses `src/lib/search/hybrid.ts`) + query-embedding cache + eval CI gate | Done; hybrid baseline recorded 2026-12-18 (§6), AC6 met |
-| 5 — `POST /api/ask` + Ask box + rerank | Not started — **blocked on #238 (model router)** |
+| 5 — `POST /api/ask` + Ask box + rerank | Not started — unblocked: spec 100 router slice merged (`src/lib/ai/client.ts`) |
 
 ## Documentation Impact
 - `README.md`: architecture section (vector index, hybrid search, `/api/ask`),
