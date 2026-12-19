@@ -80,6 +80,9 @@ Crawler (GitHub Actions daily cron)
                                           (first-seen / rolling +7 days), weekday
                                           rules → applicableDates — spec 084
   └── /crawler/utils/proxyFetch.ts      → direct fetch first, proxy on 403/block
+  └── /crawler/utils/detailFetch.ts     → shared detail-page fetcher: concurrency,
+                                          delay, proxy fallback (throw or block page),
+                                          per-bank cap + run-summary stats — spec 083
   └── /crawler/utils/proxyProviders/    → provider registry + Bright Data
                                           (Unlocker, Residential) and legacy
                                           WebScrapingAPI — spec 078
@@ -130,6 +133,7 @@ Copy `.env.example` to `.env.local` and fill in:
 - `GITHUB_FEEDBACK_TOKEN` — GitHub PAT with `issues:write` scope; used to create issues from feedback
 - `GITHUB_REPO_OWNER` / `GITHUB_REPO_NAME` — defaults to `chamirusenarath96` / `card-max`
 - `BRIGHTDATA_API_KEY` / `BRIGHTDATA_ZONE` — Bright Data Web Unlocker API (spec 078), the main scraping-proxy fetcher; locked to Sri Lanka exit nodes via a `country: "lk"` field sent on every request (Web Unlocker has no dashboard-level country-restriction setting to pair it with). `BRIGHTDATA_ZONE` is the API's name as entered when created (Web Access -> Create API -> Web Unlocker API). Supersedes `WEBSCRAPINGAPI_API_KEY` (legacy fallback) when set — see `crawler/utils/proxyProviders/registry.ts`
+- `DETAIL_FETCH_MAX_PAGES` — optional per-bank cap on offer detail pages fetched per crawler run (spec 083); default 200
 - `BRIGHTDATA_RESIDENTIAL_CUSTOMER_ID` / `BRIGHTDATA_RESIDENTIAL_ZONE` / `BRIGHTDATA_RESIDENTIAL_PASSWORD` — optional, cheaper Bright Data Residential proxy for "easy" sites (spec 078)
 
 ## Coding Standards

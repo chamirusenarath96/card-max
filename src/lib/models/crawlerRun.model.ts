@@ -17,6 +17,8 @@ export interface ICrawlerBankSummary {
   datesFromText?: number;
   skippedInvalid?: number;
   weekdayRules?: number;
+  /** Spec 083 detail-page fetch counts (only banks that fetched detail pages). */
+  detailPages?: { attempted: number; succeeded: number; failed: number; viaProxy: number };
 }
 
 export interface ICrawlerRunFailure {
@@ -64,6 +66,13 @@ const BankSummarySchema = new Schema<ICrawlerBankSummary>(
     datesFromText: Number,
     skippedInvalid: Number,
     weekdayRules: Number,
+    detailPages: {
+      type: new Schema(
+        { attempted: Number, succeeded: Number, failed: Number, viaProxy: Number },
+        { _id: false },
+      ),
+      default: undefined,
+    },
   },
   { _id: false },
 );

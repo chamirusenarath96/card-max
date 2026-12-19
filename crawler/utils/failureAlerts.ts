@@ -16,6 +16,8 @@ export interface RunSummary {
   datesFromText?: number;
   skippedInvalid?: number;
   weekdayRules?: number;
+  /** Spec 083 detail-page fetch counts, present only for banks that fetched detail pages. */
+  detailPages?: { attempted: number; succeeded: number; failed: number; viaProxy: number };
 }
 
 export const EXPECTED_BANKS = [
