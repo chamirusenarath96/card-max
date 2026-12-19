@@ -395,4 +395,54 @@ describe("crawler run pipeline", () => {
     expect(summary.summaries.find((s: { bank: string }) => s.bank === "hnb").status).toBe("success");
     expect(exitSpy).toHaveBeenCalledWith(0);
   });
+
+  it("copies detail-page stats into RunSummary.detailPages and logs the one-line count (spec 083 AC4)", async () => {
+    process.env.MONGODB_URI = "mongodb://localhost:27017/test";
+
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const saveMock = vi.fn().mockResolvedValue(undefined);
+
+    vi.doMock("dotenv", () => ({ default: { config: vi.fn() }, config: vi.fn() }));
+    vi.doMock("./utils/db", () => ({
+      connectDb: vi.fn().mockResolvedValue(undefined),
+      disconnectDb: vi.fn().mockResolvedValue(undefined),
+      upsertOffers: vi.fn().mockResolvedValue({ inserted: 0, updated: 0, skipped: 0 }),
+      expireStaleOffers: vi.fn().mockResolvedValue(0),
+      getActiveOfferCountsByBank: vi.fn().mockResolvedValue({}),
+      saveCrawlerRun: saveMock,
+    }));
+    const ntbStats = { attempted: 4, succeeded: 3, failed: 1, viaProxy: 2 };
+    vi.doMock("./utils/detailFetch", async () => {
+      const actual = await vi.importActual<typeof import("./utils/detailFetch")>("./utils/detailFetch");
+      return {
+        ...actual,
+        getDetailFetchStats: vi.fn((bank: string) => (bank === "nations_trust_bank" ? ntbStats : undefined)),
+      };
+    });
+    for (const mod of ["combank", "sampath", "hnb", "ntb", "amex", "peoples_bank", "boc", "dfcc"]) {
+      vi.doMock(`./scrapers/${mod}`, () => ({ scrape: vi.fn().mockResolvedValue([]) }));
+    }
+
+    await import("./run");
+    await vi.waitFor(() => expect(exitSpy).toHaveBeenCalled(), { timeout: 5000 });
+
+    const summaryCall = logSpy.mock.calls.find((a) => typeof a[0] === "string" && a[0].includes("summaries"));
+    const summary = JSON.parse(summaryCall![0] as string);
+    const ntbEntry = summary.summaries.find((s: { bank: string }) => s.bank === "nations_trust_bank");
+    expect(ntbEntry.detailPages).toEqual(ntbStats);
+    // Banks that fetched no detail pages carry no detailPages field.
+    const hnbEntry = summary.summaries.find((s: { bank: string }) => s.bank === "hnb");
+    expect(hnbEntry).not.toHaveProperty("detailPages");
+
+    expect(logSpy).toHaveBeenCalledWith(
+      "[nations_trust_bank] detail pages: attempted=4 succeeded=3 failed=1 viaProxy=2"
+    );
+    // Persisted into the spec 082 crawler-run record as well.
+    const saved = saveMock.mock.calls[0][0] as { summaries: Array<{ bank: string; detailPages?: unknown }> };
+    expect(saved.summaries.find((s) => s.bank === "nations_trust_bank")?.detailPages).toEqual(ntbStats);
+    expect(exitSpy).toHaveBeenCalledWith(0);
+  });
 });

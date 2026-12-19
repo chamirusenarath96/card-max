@@ -20,6 +20,7 @@ import * as amex from "./scrapers/amex";
 import * as peoples_bank from "./scrapers/peoples_bank";
 import * as boc from "./scrapers/boc";
 import * as dfcc from "./scrapers/dfcc";
+import { getDetailFetchStats, formatDetailFetchStats } from "./utils/detailFetch";
 import { normalizeOfferDates } from "./utils/normalizeOfferDates";
 import { enrichMerchantImages, createMerchantImageMemo } from "./utils/enrichMerchantImages";
 import type { ScrapedOffer, Bank } from "../specs/data/offer.schema";
@@ -105,6 +106,12 @@ async function main(): Promise<void> {
           skippedInvalid: stats.skippedInvalid,
           weekdayRules: stats.weekdayRules,
         };
+        // Spec 083: detail-page counts for banks that fetched offer pages.
+        const detailPages = getDetailFetchStats(name);
+        if (detailPages) {
+          summary.detailPages = detailPages;
+          console.log(formatDetailFetchStats(name, detailPages));
+        }
         if (offers.length === 0 && (previousActiveCounts[name] ?? 0) > 0) {
           console.warn(`[run] ${name} scraped 0 offers but had ${previousActiveCounts[name]} active before, will be reported as zero_offers`);
         }
@@ -118,6 +125,8 @@ async function main(): Promise<void> {
           error: err instanceof Error ? err.message : String(err),
           durationMs: Date.now() - start,
         };
+        const detailPages = getDetailFetchStats(name);
+        if (detailPages) summary.detailPages = detailPages;
         summaries.push(summary);
         return summary;
       }

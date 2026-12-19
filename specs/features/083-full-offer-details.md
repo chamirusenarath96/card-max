@@ -5,7 +5,9 @@
 ## Status
 - [x] Spec drafted
 - [ ] Spec reviewed
-- [x] Implementation started — step (1) (`truncateDescription` + cap removal) shipped with spec 090 (#193)
+- [x] Implementation started — step (1) (`truncateDescription` + cap removal) shipped with spec 090 (#193); step (2)
+  (`fetchDetailPages()` + `RunSummary.detailPages`, AC1–AC4) shipped 2026-12-19. Steps (3)–(6) wait
+  on captured bank fixtures (AC10)
 - [ ] Tests written
 - [ ] Done
 
@@ -160,15 +162,15 @@ first Daily Crawler run after merge.
   `[<bank>] detail pages: attempted=N succeeded=N failed=N viaProxy=N`.
 
 ## Acceptance Criteria
-- [ ] AC1: `fetchDetailPages()` fetches each unique URL once, never runs more than `concurrency`
+- [x] AC1: `fetchDetailPages()` fetches each unique URL once, never runs more than `concurrency`
   requests at a time, sleeps `delayMs` before each request, and returns results in input order.
-- [ ] AC2: `fetchDetailPages()` falls back to the configured proxy providers (in
+- [x] AC2: `fetchDetailPages()` falls back to the configured proxy providers (in
   `orderedProvidersForBank` order) when the direct fetch throws **or** `isBlocked(html)` is true, and
   sets `viaProxy: true` on that result. With `skipDirect`, the direct fetch is never called.
-- [ ] AC3: `fetchDetailPages()` never rejects. A URL whose direct fetch and all providers fail, or whose
+- [x] AC3: `fetchDetailPages()` never rejects. A URL whose direct fetch and all providers fail, or whose
   `parse` returns `null` or throws, yields `{ value: null, error }`. URLs beyond `maxPages` are not
   fetched and yield `error: "skipped: maxPages"`.
-- [ ] AC4: `getDetailFetchStats(bank)` reports attempted/succeeded/failed/viaProxy matching the
+- [x] AC4: `getDetailFetchStats(bank)` reports attempted/succeeded/failed/viaProxy matching the
   results, and `crawler/run.ts` copies it into that bank's `RunSummary.detailPages` and logs the
   one-line count.
 - [x] AC5: `truncateDescription()` returns input ≤ max unchanged (no `…`). Longer input is cut at a
@@ -282,6 +284,12 @@ No e2e tests: there are no UI or route changes.
 - Related: #193 (HNB truncation; this spec removes the 300-char cap it reports, while its formatting and
   display checks remain there), spec 079 (NTB promo cards), spec 054 (People's detail-page validity),
   spec 053 / 078 (proxy fallback and Bright Data providers).
+- Step (2) implementation notes (2026-12-19): the block-page retry lives in `detailFetch.ts` itself
+  (direct → `orderedProvidersForBank` providers, each provider result also checked with `isBlocked`),
+  so `fetchHtmlWithProxyFallback` and its callers are unchanged. Stats count unique URLs actually
+  fetched (cap-skipped URLs are logged separately, not counted as attempted), accumulate across
+  calls for the same bank, and are also attached to the error summary when a scraper throws after
+  fetching details. `DETAIL_FETCH_MAX_PAGES` is wired into `crawler.yml` as a repo variable.
 - Suggested order: (1) `truncateDescription` and cap removal across all scrapers (smallest, immediately
   useful, and it unblocks #193's core); (2) `detailFetch.ts` and the `RunSummary` stats; (3) NTB detail
   pages; (4) ComBank full body; (5) People's; (6) BoC/Amex investigation. Splitting this into several PRs

@@ -50,6 +50,8 @@ jobs:
           # Legacy fallback (spec 053), only used when Bright Data isn't configured
           WEBSCRAPINGAPI_API_KEY: ${{ secrets.WEBSCRAPINGAPI_API_KEY }}
           PROXY_BANK_MAP: ${{ vars.PROXY_BANK_MAP }}
+          # Spec 083: optional per-bank detail-page cap (unset -> default 200)
+          DETAIL_FETCH_MAX_PAGES: ${{ vars.DETAIL_FETCH_MAX_PAGES }}
 
       # After new data is written to MongoDB, bust the Vercel ISR cache so
       # users see fresh offers within seconds instead of waiting up to 1 hour.
